@@ -46,7 +46,7 @@ try {
                 'id'               => 'course-data-science',
                 'code'             => 'DSC-402',
                 'title'            => 'Data Science',
-                'description'      => 'End-to-end applied Data Science & AI: Python analytics, statistical inference, SQL warehousing, supervised & unsupervised ML, deep learning with PyTorch, and MLOps deployment.',
+                'description'      => 'Python analytics, statistical modeling, machine learning, and production MLOps.',
                 'level'            => 'Beginner to Advanced',
                 'duration_weeks'   => 24,
                 'batch_timing'     => 'Mon–Thu: 2-hr hands-on labs · Fri: ML Sprint',
@@ -127,7 +127,7 @@ try {
                 'id'               => 'course-devops',
                 'code'             => 'OPS-403',
                 'title'            => 'DevOps',
-                'description'      => 'Modern Cloud & Site Reliability Engineering: Linux administration, GitOps, GitHub Actions CI/CD, Docker multi-stage builds, Kubernetes clusters, Terraform IaC, and Prometheus/Grafana observability.',
+                'description'      => 'Linux systems, CI/CD automation, Docker, Kubernetes, and cloud observability.',
                 'level'            => 'Intermediate to Advanced',
                 'duration_weeks'   => 20,
                 'batch_timing'     => 'Mon–Thu: 2-hr infra labs · Fri: Incident Drill',
@@ -206,7 +206,7 @@ try {
                 'id'               => 'course-flutter',
                 'code'             => 'FLT-404',
                 'title'            => 'Flutter',
-                'description'      => 'Cross-platform Android, iOS & Web engineering with Dart 3 & Flutter: custom declarative UI widgets, animations, Riverpod architecture, offline SQLite persistence, and production CI/CD release.',
+                'description'      => 'Cross-platform mobile engineering with Dart 3, Material UI, and Riverpod.',
                 'level'            => 'Beginner to Advanced',
                 'duration_weeks'   => 18,
                 'batch_timing'     => 'Mon–Thu: 2-hr app studio · Fri: UI Code Review',
@@ -355,7 +355,11 @@ try {
                 ]);
             }
         }
-        echo "[OK] Seeded Data Science (DSC-402), DevOps (OPS-403), and Flutter (FLT-404) alongside Cybersecurity (CYB-401).\n";
+        // Keep Cybersecurity description concise and field-focused
+        $cdb->prepare("UPDATE curricula SET description = :descr WHERE code = 'CYB-401'")
+            ->execute(['descr' => 'Network defense, ethical hacking, SOC threat hunting, and digital forensics.']);
+
+        echo "[OK] Updated concise field descriptions across all 4 courses (CYB-401, DSC-402, OPS-403, FLT-404).\n";
 
         // Update career_openings & company_projects to span all 4 tracks including a Past project
         $cdb->exec("
