@@ -10,6 +10,7 @@ use App\Controllers\Student\DashboardController as StudentDashboard;
 use App\Controllers\Student\FeeController as StudentFee;
 use App\Controllers\Student\LiveClassController as StudentLiveClass;
 use App\Controllers\Student\NoticeController as StudentNotice;
+use App\Controllers\Student\OnlineExamController as StudentOnlineExam;
 use App\Controllers\Student\ProfileController as StudentProfile;
 use App\Controllers\Student\ResultController as StudentResult;
 use App\Middleware\AuthMiddleware;
@@ -70,6 +71,29 @@ $router->get('/student/assignments/file', [StudentAssignment::class, 'downloadFi
 ]);
 
 $router->post('/student/assignments/submit', [StudentAssignment::class, 'submit'], [
+    AuthMiddleware::class,
+    CsrfMiddleware::class,
+]);
+
+$router->get('/student/online-exams', [StudentOnlineExam::class, 'index'], [
+    AuthMiddleware::class,
+]);
+
+$router->get('/student/online-exams/view', [StudentOnlineExam::class, 'view'], [
+    AuthMiddleware::class,
+]);
+
+$router->post('/student/online-exams/start', [StudentOnlineExam::class, 'start'], [
+    AuthMiddleware::class,
+    CsrfMiddleware::class,
+]);
+
+$router->post('/student/online-exams/save-answer', [StudentOnlineExam::class, 'saveAnswer'], [
+    AuthMiddleware::class,
+    CsrfMiddleware::class,
+]);
+
+$router->post('/student/online-exams/submit', [StudentOnlineExam::class, 'submit'], [
     AuthMiddleware::class,
     CsrfMiddleware::class,
 ]);
