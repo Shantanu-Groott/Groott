@@ -103,6 +103,15 @@ class ResultController
             $byExam[$examKey]['label'] = (string)($m['exam_name'] ?? 'Exam');
             $byExam[$examKey]['scores'][] = $pct;
 
+            $cohortTotal = (int)($m['cohort_total'] ?? 1);
+            $cohortRank = (int)($m['cohort_rank'] ?? 1);
+            if ($cohortTotal > 1) {
+                $topPct = max(1, (int)ceil(($cohortRank / $cohortTotal) * 100));
+                $percentileLabel = "Rank #{$cohortRank} of {$cohortTotal} (Top {$topPct}%)";
+            } else {
+                $percentileLabel = number_format($pct, 1) . '% Score Achieved';
+            }
+
             $processedMarks[] = [
                 'id'              => $m['id'],
                 'date'            => $formattedDate,
@@ -117,6 +126,9 @@ class ResultController
                 'grade'           => $grade,
                 'status'          => $status,
                 'assessment_type' => $m['exam_name'] ?? 'Assessment',
+                'instructor_name' => (string)($m['instructor_name'] ?: 'Faculty Lead'),
+                'instructor_title'=> (string)($m['instructor_title'] ?: 'Instructor'),
+                'cohort_label'    => $percentileLabel,
             ];
         }
 

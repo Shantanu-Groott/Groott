@@ -198,6 +198,9 @@ class CourseController
             $cmsItem = $cmsCurricula[$c] ?? null;
 
             $isCurEnrolled = isset($enrollMap[$c]);
+            if (!empty($cmsCurricula) && !$cmsItem && !$isCurEnrolled) {
+                continue;
+            }
             $modules = $cmsItem ? $this->buildCmsModules($cmsItem) : [];
             $courseOverrides = $lessonProgressMap[$c] ?? [];
 
@@ -499,10 +502,13 @@ class CourseController
 
     private function iconForCourse(string $code): string
     {
-        if (str_contains($code, '302')) return 'hacker';
-        if (str_contains($code, '303')) return 'key';
-        if (str_contains($code, '304')) return 'forensics';
-        if (str_starts_with($code, 'CS')) return 'database';
+        $u = strtoupper($code);
+        if (str_contains($u, 'DSC') || str_starts_with($u, 'DS') || str_starts_with($u, 'CS')) return 'database';
+        if (str_contains($u, 'OPS') || str_contains($u, 'DEV')) return 'network';
+        if (str_contains($u, 'FLT') || str_contains($u, 'MOB')) return 'theory';
+        if (str_contains($u, '302')) return 'hacker';
+        if (str_contains($u, '303')) return 'key';
+        if (str_contains($u, '304')) return 'forensics';
         return 'shield';
     }
 }

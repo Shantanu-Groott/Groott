@@ -171,10 +171,10 @@ $rollNo = $student['roll_no'] ?? '';
                 <!-- Certificate Title -->
                 <div style="margin: 14px 0;">
                     <span style="font-size: 0.72rem; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: #2d6a4f; font-family: 'JetBrains Mono', monospace;" id="modalCertCode">
-                        KLVT-CS-2025-891
+                        —
                     </span>
                     <h1 style="font-size: 1.6rem; font-weight: 800; color: #183324; margin: 6px 0;" id="modalCertTitle">
-                        Course Completion Certificate
+                        —
                     </h1>
                     <p style="font-size: 0.82rem; color: #718576; font-style: italic; margin: 0;">
                         This official credential certifies that
@@ -193,7 +193,7 @@ $rollNo = $student['roll_no'] ?? '';
 
                 <!-- Description -->
                 <p style="font-size: 0.86rem; color: #2d4133; max-width: 500px; margin: 12px auto; line-height: 1.5;" id="modalCertDesc">
-                    For successfully completing the Cyber Security course
+                    —
                 </p>
 
                 <!-- Signatures Row -->

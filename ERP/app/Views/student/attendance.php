@@ -441,18 +441,16 @@ while ($curDate <= $yearEnd || $curDate->format('Y') == $calendarYear) {
                         $statusTextColor = '#dc2626';
                     }
 
-                    // Prepare complete session object for modal
+                    // Prepare complete session object for modal strictly from DB record
                     $sessionPayload = [
                         'date' => date('F d, Y', $dateTs),
                         'day_of_week' => date('l', $dateTs),
-                        'time_slot' => '10:00 AM - 11:30 AM',
-                        'room' => 'Lab 402 (Cybersecurity Systems)',
                         'status' => strtoupper($status),
-                        'subject_code' => $sess['subject_code'] ?? 'CS302',
+                        'subject_code' => $sess['subject_code'] ?? '—',
                         'subject_name' => $sess['subject_name'] ?? 'Class Session',
-                        'faculty_name' => $sess['faculty_name'] ?? 'Prof. Robert Miller',
-                        'faculty_designation' => $sess['faculty_designation'] ?? 'Lead Mentor & Faculty Lead',
-                        'class_name' => ($sess['class_name'] ?? 'TE Computer') . ' (Div ' . ($sess['division'] ?? 'A') . ')',
+                        'faculty_name' => $sess['faculty_name'] ?? '—',
+                        'faculty_designation' => $sess['faculty_designation'] ?? '',
+                        'class_name' => trim(($sess['class_name'] ?? '') . (!empty($sess['division']) ? ' (Div ' . $sess['division'] . ')' : '')) ?: '—',
                         'remarks' => $sess['remarks'] ?? 'Attendance verified and recorded on ledger.',
                     ];
                 ?>
@@ -552,35 +550,35 @@ while ($curDate <= $yearEnd || $curDate->format('Y') == $calendarYear) {
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
                 <div>
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Date &amp; Session Day</span>
-                    <strong id="modal-date" style="font-size: 0.88rem; color: #183324;">November 16, 2026 (Monday)</strong>
+                    <strong id="modal-date" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div>
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Attendance Status</span>
                     <span id="modal-status-badge" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 800; padding: 3px 10px; border-radius: 999px;">
-                        ● PRESENT
+                        —
                     </span>
                 </div>
 
                 <div>
-                    <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Classroom / Lab Location</span>
-                    <strong id="modal-room" style="font-size: 0.88rem; color: #183324;">Lab 402 (Cybersecurity Systems)</strong>
+                    <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Subject Code</span>
+                    <strong id="modal-room" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div>
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Class &amp; Division</span>
-                    <strong id="modal-class" style="font-size: 0.88rem; color: #183324;">TE Computer (Div A)</strong>
+                    <strong id="modal-class" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div style="grid-column: 1 / -1;">
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Faculty Mentor</span>
-                    <strong id="modal-faculty" style="font-size: 0.88rem; color: #183324;">Prof. Robert Miller &bull; Lead Mentor &amp; Faculty Lead</strong>
+                    <strong id="modal-faculty" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div style="grid-column: 1 / -1;">
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Session Verification &amp; Remarks</span>
                     <p id="modal-remarks" style="font-size: 0.84rem; color: #375943; margin: 0; line-height: 1.5; background: #ffffff; padding: 10px 14px; border-radius: 10px; border: 1px solid #e0ece2;">
-                        Attendance verified and recorded on ledger.
+                        —
                     </p>
                 </div>
             </div>
@@ -990,12 +988,12 @@ function filterTimeline(status, btn) {
 function openSessionModal(data) {
     if (!data) return;
 
-    document.getElementById('modal-subject-code').textContent = data.subject_code || 'CS302';
+    document.getElementById('modal-subject-code').textContent = data.subject_code || '—';
     document.getElementById('modal-subject-name').textContent = data.subject_name || 'Class Session';
-    document.getElementById('modal-date').textContent = (data.date || '') + ' (' + (data.day_of_week || 'Monday') + ')';
-    document.getElementById('modal-room').textContent = data.room || 'Lab 402';
-    document.getElementById('modal-class').textContent = data.class_name || 'TE Computer (Div A)';
-    document.getElementById('modal-faculty').textContent = (data.faculty_name || 'Prof. Robert Miller') + ' • ' + (data.faculty_designation || 'Lead Mentor');
+    document.getElementById('modal-date').textContent = (data.date || '') + (data.day_of_week ? ' (' + data.day_of_week + ')' : '');
+    document.getElementById('modal-room').textContent = data.subject_code || '—';
+    document.getElementById('modal-class').textContent = data.class_name || '—';
+    document.getElementById('modal-faculty').textContent = (data.faculty_name || '—') + (data.faculty_designation ? ' • ' + data.faculty_designation : '');
     document.getElementById('modal-remarks').textContent = data.remarks || 'Attendance verified and recorded on ledger.';
 
     const statusBadge = document.getElementById('modal-status-badge');

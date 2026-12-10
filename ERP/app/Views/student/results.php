@@ -430,18 +430,18 @@ $deltaVal = $termDelta ?? null;
             <div style="background: #f7faf7; border: 1px solid #e0ece2; border-radius: 14px; padding: 16px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
                 <div>
                     <span id="modal-exam-code" style="font-size: 0.72rem; font-weight: 800; color: #1c4b32; font-family: 'JetBrains Mono', monospace; display: block; margin-bottom: 2px;">
-                        CYB301
+                        —
                     </span>
                     <h4 id="modal-exam-title" style="font-size: 1.15rem; font-weight: 700; color: #183324; margin: 0;">
-                        Network Defense Essentials
+                        —
                     </h4>
                 </div>
                 <div style="text-align: right;">
                     <span id="modal-score-num" style="font-size: 1.6rem; font-weight: 800; color: #1c4b32; font-variant-numeric: tabular-nums; line-height: 1; display: block;">
-                        94.0%
+                        0.0%
                     </span>
                     <span id="modal-grade-badge" style="display: inline-block; margin-top: 3px; padding: 2px 8px; border-radius: 999px; background: #e8f5e9; color: #2e7d32; font-weight: 800; font-size: 0.74rem;">
-                        Grade A+
+                        —
                     </span>
                 </div>
             </div>
@@ -450,45 +450,45 @@ $deltaVal = $termDelta ?? null;
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
                 <div>
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Examination Date</span>
-                    <strong id="modal-exam-date" style="font-size: 0.88rem; color: #183324;">Apr 10, 2025</strong>
+                    <strong id="modal-exam-date" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div>
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Academic Stream</span>
-                    <strong id="modal-exam-subject" style="font-size: 0.88rem; color: #183324;">Cyber Security</strong>
+                    <strong id="modal-exam-subject" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div>
                     <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Evaluation Status</span>
                     <span id="modal-status-text" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 700; color: #2d6a4f;">
-                        ● Excellent Performance
+                        —
                     </span>
                 </div>
 
                 <div>
-                    <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Cohort Percentile</span>
-                    <strong style="font-size: 0.88rem; color: #183324;">Top 4% in Division</strong>
+                    <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Cohort Standing</span>
+                    <strong id="modal-cohort-standing" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
 
                 <div style="grid-column: 1 / -1;">
-                    <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Lead Mentor &amp; Evaluator</span>
-                    <strong style="font-size: 0.88rem; color: #183324;">Prof. Robert Miller &bull; Lead Faculty Lead</strong>
+                    <span style="font-size: 0.75rem; color: #718576; font-weight: 600; display: block; margin-bottom: 2px;">Faculty &amp; Evaluator</span>
+                    <strong id="modal-evaluator" style="font-size: 0.88rem; color: #183324;">—</strong>
                 </div>
             </div>
 
-            <!-- Question/Section Breakdown -->
+            <!-- Dynamic Score Breakdown -->
             <div style="background: #ffffff; border: 1px solid #edf2ed; border-radius: 12px; padding: 14px 16px;">
                 <span style="font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #627467; display: block; margin-bottom: 10px;">
-                    Assessment Sectional Breakdown
+                    Recorded Assessment Summary
                 </span>
                 <div style="display: flex; flex-direction: column; gap: 8px; font-size: 0.8rem;">
                     <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="color: #3b5343;">Section A: Practical Packet &amp; Firewall Hardening</span>
-                        <strong style="color: #183324;">48.0 / 50.0 (96%)</strong>
+                        <span style="color: #3b5343;">Evaluation Name</span>
+                        <strong id="modal-assessment-type" style="color: #183324;">—</strong>
                     </div>
                     <div style="display: flex; justify-content: space-between; align-items: center;">
-                        <span style="color: #3b5343;">Section B: Theoretical Defensive Protocol Design</span>
-                        <strong style="color: #183324;">46.0 / 50.0 (92%)</strong>
+                        <span style="color: #3b5343;">Marks Recorded</span>
+                        <strong id="modal-marks-fraction" style="color: #183324;">—</strong>
                     </div>
                 </div>
             </div>
@@ -814,13 +814,17 @@ document.addEventListener('DOMContentLoaded', function() {
 function openExamModal(data) {
     if (!data) return;
 
-    document.getElementById('modal-exam-code').textContent = data.subject_code || 'EXAM';
+    document.getElementById('modal-exam-code').textContent = data.subject_code || '—';
     document.getElementById('modal-exam-title').textContent = data.clean_name || data.exam_name || 'Assessment';
-    document.getElementById('modal-score-num').textContent = parseFloat(data.score).toFixed(1) + '%';
+    document.getElementById('modal-score-num').textContent = parseFloat(data.score || 0).toFixed(1) + '%';
     document.getElementById('modal-grade-badge').textContent = 'Grade ' + (data.grade || '—');
     document.getElementById('modal-exam-date').textContent = data.date || '—';
-    document.getElementById('modal-exam-subject').textContent = data.subject || 'Academic';
-    document.getElementById('modal-status-text').textContent = '● ' + (data.status || 'Graded') + ' Performance';
+    document.getElementById('modal-exam-subject').textContent = data.subject || '—';
+    document.getElementById('modal-status-text').textContent = '● ' + (data.status || 'Graded');
+    document.getElementById('modal-cohort-standing').textContent = data.cohort_label || '—';
+    document.getElementById('modal-evaluator').textContent = (data.instructor_name || 'Faculty') + (data.instructor_title ? ' • ' + data.instructor_title : '');
+    document.getElementById('modal-assessment-type').textContent = data.assessment_type || '—';
+    document.getElementById('modal-marks-fraction').textContent = parseFloat(data.obtained || 0).toFixed(1) + ' / ' + parseFloat(data.max || 100).toFixed(1) + ' (' + parseFloat(data.score || 0).toFixed(1) + '%)';
 
     const modal = document.getElementById('examDetailsModal');
     if (modal) modal.style.display = 'flex';
