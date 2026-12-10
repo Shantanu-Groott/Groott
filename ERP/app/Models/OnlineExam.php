@@ -6,6 +6,11 @@ namespace App\Models;
 use App\Core\Database;
 use PDO;
 
+/**
+ * 2-Database Online Exam Model:
+ *  - Exam catalog & questions (`online_exams`, `online_exam_questions`) -> Content DB (`groott_o1_content`)
+ *  - Student exam sessions, answers & grades (`online_exam_attempts`)      -> Student DB (`groott_o1_student`)
+ */
 class OnlineExam
 {
     private static bool $schemaChecked = false;
@@ -16,50 +21,84 @@ class OnlineExam
             return;
         }
         $db = Database::getConnection();
-        self::ensureSchema($db);
-        self::seedDefaultsIfEmpty($db);
+        self::ensureStudentSchema($db);
+
+        $cdb = Database::getContentConnection();
+        if ($cdb) {
+            self::ensureContentSchema($cdb);
+            self::seedContentIfEmpty($cdb);
+        }
+
         self::$schemaChecked = true;
     }
 
+    /**
+     * Fetch published online exams from `groott_o1_content` enriched with student enrollments
+     * and attempts from `groott_o1_student`. Never uses cross-DB SQL JOINs.
+     */
     public static function getForStudent(int $studentId): array
     {
         self::ensureReady();
         $db = Database::getConnection();
-
-        $stmt = $db->prepare("
-            SELECT oe.*,
-                   s.code AS subject_code,
-                   s.name AS subject_name,
-                   s.instructor_name,
-                   d.name AS department_name,
-                   (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = oe.id) AS question_count
-            FROM online_exams oe
-            JOIN subjects s ON oe.subject_id = s.id
-            LEFT JOIN departments d ON s.department_id = d.id
-            JOIN student_enrollments se ON se.subject_id = oe.subject_id AND se.student_id = :sid AND se.status != 'dropped'
-            WHERE oe.status = 'published'
-            ORDER BY oe.starts_at ASC, oe.id ASC
-        ");
-        $stmt->execute(['sid' => $studentId]);
-        $exams = $stmt->fetchAll();
-
-        // Fallback if student has no matching enrollments in subject list: show all published exams
-        if (empty($exams)) {
-            $exams = $db->query("
-                SELECT oe.*,
-                       s.code AS subject_code,
-                       s.name AS subject_name,
-                       s.instructor_name,
-                       d.name AS department_name,
-                       (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = oe.id) AS question_count
-                FROM online_exams oe
-                JOIN subjects s ON oe.subject_id = s.id
-                LEFT JOIN departments d ON s.department_id = d.id
-                WHERE oe.status = 'published'
-                ORDER BY oe.starts_at ASC, oe.id ASC
-            ")->fetchAll();
+        $cdb = Database::getContentConnection();
+        if (!$cdb) {
+            return [];
         }
 
+        // 1. Fetch student's active enrolled subject codes & metadata from Student DB
+        $subStmt = $db->query('SELECT id, code, name, instructor_name, instructor_title FROM subjects');
+        $subjectsByCode = [];
+        foreach ($subStmt->fetchAll() as $s) {
+            $subjectsByCode[strtoupper(trim((string)$s['code']))] = $s;
+        }
+
+        $enrStmt = $db->prepare("
+            SELECT s.code
+            FROM student_enrollments se
+            JOIN subjects s ON s.id = se.subject_id
+            WHERE se.student_id = :sid AND se.status != 'dropped'
+        ");
+        $enrStmt->execute(['sid' => $studentId]);
+        $enrolledCodes = array_flip(array_map(static fn($c): string => strtoupper(trim((string)$c)), $enrStmt->fetchAll(\PDO::FETCH_COLUMN)));
+
+        // 2. Fetch published exams, question counts, and curriculum metadata from Content DB
+        //    (combined in PHP so mixed table collations like utf8mb4_0900_ai_ci vs utf8mb4_unicode_ci never collide)
+        $curStmt = $cdb->query('SELECT id, code, title, instructor_name, instructor_title FROM curricula');
+        $curById = [];
+        foreach ($curStmt->fetchAll() as $cur) {
+            $curById[(string)$cur['id']] = $cur;
+        }
+
+        $examsRaw = $cdb->query("
+            SELECT oe.*,
+                   (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = oe.id) AS question_count
+            FROM online_exams oe
+            WHERE oe.status = 'published'
+            ORDER BY oe.starts_at ASC, oe.id ASC
+        ")->fetchAll();
+
+        foreach ($examsRaw as &$er) {
+            $cur = $curById[(string)($er['curriculum_id'] ?? '')] ?? [];
+            $er['curriculum_title'] = $cur['title'] ?? '';
+            $er['curriculum_instructor'] = $cur['instructor_name'] ?? '';
+        }
+        unset($er);
+
+        // Filter to enrolled course codes when the student has enrollments
+        $exams = [];
+        if (!empty($enrolledCodes)) {
+            foreach ($examsRaw as $ex) {
+                $cc = strtoupper(trim((string)($ex['course_code'] ?? '')));
+                if (isset($enrolledCodes[$cc])) {
+                    $exams[] = $ex;
+                }
+            }
+        }
+        if (empty($exams)) {
+            $exams = $examsRaw;
+        }
+
+        // 3. Fetch student's attempts strictly from Student DB
         $attStmt = $db->prepare("
             SELECT * FROM online_exam_attempts
             WHERE student_id = :sid
@@ -71,9 +110,17 @@ class OnlineExam
             $attemptsByExam[(int)$att['exam_id']][] = $att;
         }
 
+        // 4. Combine in PHP domain layer
         $now = time();
         foreach ($exams as &$exam) {
             $eid = (int)$exam['id'];
+            $cc = strtoupper(trim((string)($exam['course_code'] ?? '')));
+            $subMeta = $subjectsByCode[$cc] ?? [];
+
+            $exam['subject_code'] = $cc;
+            $exam['subject_name'] = (string)($exam['curriculum_title'] ?: ($subMeta['name'] ?? $cc));
+            $exam['instructor_name'] = (string)($exam['curriculum_instructor'] ?: ($subMeta['instructor_name'] ?? 'Faculty Lead'));
+
             $examAttempts = $attemptsByExam[$eid] ?? [];
             $latestAttempt = $examAttempts[0] ?? null;
             $completedAttempt = null;
@@ -114,20 +161,43 @@ class OnlineExam
         return $exams;
     }
 
+    /**
+     * Lightweight lookup map (exam_id => metadata) from Content DB for activity timelines.
+     * @param int[] $examIds
+     */
+    public static function getMapByIds(array $examIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $examIds), static fn($id) => $id > 0)));
+        if (empty($ids)) {
+            return [];
+        }
+        self::ensureReady();
+        $cdb = Database::getContentConnection();
+        if (!$cdb) {
+            return [];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = $cdb->prepare("SELECT id, code, course_code, title FROM online_exams WHERE id IN ({$placeholders})");
+        $stmt->execute($ids);
+        $map = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $map[(int)$row['id']] = $row;
+        }
+        return $map;
+    }
+
     public static function findById(int $examId): ?array
     {
         self::ensureReady();
-        $db = Database::getConnection();
-        $stmt = $db->prepare("
-            SELECT oe.*,
-                   s.code AS subject_code,
-                   s.name AS subject_name,
-                   s.instructor_name,
-                   s.instructor_title,
-                   d.name AS department_name
+        $cdb = Database::getContentConnection();
+        if (!$cdb) {
+            return null;
+        }
+
+        $stmt = $cdb->prepare("
+            SELECT oe.*
             FROM online_exams oe
-            JOIN subjects s ON oe.subject_id = s.id
-            LEFT JOIN departments d ON s.department_id = d.id
             WHERE oe.id = :id AND oe.status = 'published'
             LIMIT 1
         ");
@@ -136,6 +206,30 @@ class OnlineExam
         if (!$exam) {
             return null;
         }
+
+        $cur = [];
+        if (!empty($exam['curriculum_id'])) {
+            $cStmt = $cdb->prepare('SELECT title, instructor_name, instructor_title FROM curricula WHERE id = :cid LIMIT 1');
+            $cStmt->execute(['cid' => (string)$exam['curriculum_id']]);
+            $cur = $cStmt->fetch() ?: [];
+        }
+        $exam['curriculum_title'] = $cur['title'] ?? '';
+        $exam['curriculum_instructor'] = $cur['instructor_name'] ?? '';
+        $exam['curriculum_instructor_title'] = $cur['instructor_title'] ?? '';
+
+        $cc = strtoupper(trim((string)($exam['course_code'] ?? '')));
+        $subMeta = [];
+        if ($cc !== '') {
+            $db = Database::getConnection();
+            $sStmt = $db->prepare('SELECT name, instructor_name, instructor_title FROM subjects WHERE UPPER(code) = :cc LIMIT 1');
+            $sStmt->execute(['cc' => $cc]);
+            $subMeta = $sStmt->fetch() ?: [];
+        }
+
+        $exam['subject_code'] = $cc;
+        $exam['subject_name'] = (string)($exam['curriculum_title'] ?: ($subMeta['name'] ?? $cc));
+        $exam['instructor_name'] = (string)($exam['curriculum_instructor'] ?: ($subMeta['instructor_name'] ?? 'Faculty Lead'));
+        $exam['instructor_title'] = (string)($exam['curriculum_instructor_title'] ?: ($subMeta['instructor_title'] ?? 'Instructor'));
         $exam['rules'] = self::decodeRules($exam['rules_json'] ?? null, $exam);
         return $exam;
     }
@@ -143,8 +237,12 @@ class OnlineExam
     public static function getQuestions(int $examId, bool $includeAnswers = false): array
     {
         self::ensureReady();
-        $db = Database::getConnection();
-        $stmt = $db->prepare("
+        $cdb = Database::getContentConnection();
+        if (!$cdb) {
+            return [];
+        }
+
+        $stmt = $cdb->prepare("
             SELECT * FROM online_exam_questions
             WHERE exam_id = :eid
             ORDER BY question_order ASC, id ASC
@@ -310,7 +408,7 @@ class OnlineExam
         }
         $mins = (int)($exam['duration_minutes'] ?? 30);
         $neg = (float)($exam['negative_marking'] ?? 0);
-        $rules = [
+        return [
             "You have {$mins} minutes to complete all questions once you click Start Exam.",
             'The countdown timer starts immediately upon launching the exam and auto-submits when time expires.',
             'Do not refresh, close the browser tab, or navigate away during an active examination session.',
@@ -320,46 +418,13 @@ class OnlineExam
                 : 'There is no negative marking for incorrect answers.',
             'Ensure a stable internet connection before beginning. Unfair practices or tab switching are logged.',
         ];
-        return $rules;
     }
 
-    private static function ensureSchema(PDO $db): void
+    /**
+     * Transactional Student DB schema (`online_exam_attempts` only — no cross-DB FK to content.online_exams).
+     */
+    private static function ensureStudentSchema(PDO $db): void
     {
-        $db->exec("
-            CREATE TABLE IF NOT EXISTS `online_exams` (
-              `id` INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-              `subject_id` INT UNSIGNED NOT NULL,
-              `code` VARCHAR(40) NOT NULL UNIQUE,
-              `title` VARCHAR(200) NOT NULL,
-              `description` TEXT NULL,
-              `duration_minutes` SMALLINT UNSIGNED NOT NULL DEFAULT 30,
-              `total_marks` DECIMAL(6,2) NOT NULL DEFAULT 50.00,
-              `passing_marks` DECIMAL(6,2) NOT NULL DEFAULT 20.00,
-              `negative_marking` DECIMAL(4,2) NOT NULL DEFAULT 0.00,
-              `max_attempts` TINYINT UNSIGNED NOT NULL DEFAULT 1,
-              `rules_json` TEXT NULL,
-              `starts_at` DATETIME NULL,
-              `ends_at` DATETIME NULL,
-              `status` ENUM('draft','published','archived') NOT NULL DEFAULT 'published',
-              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        ");
-
-        $db->exec("
-            CREATE TABLE IF NOT EXISTS `online_exam_questions` (
-              `id` INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-              `exam_id` INT UNSIGNED NOT NULL,
-              `question_order` SMALLINT UNSIGNED NOT NULL DEFAULT 1,
-              `question_text` TEXT NOT NULL,
-              `options_json` TEXT NOT NULL,
-              `correct_option` VARCHAR(8) NOT NULL,
-              `marks` DECIMAL(5,2) NOT NULL DEFAULT 5.00,
-              `explanation` TEXT NULL,
-              FOREIGN KEY (`exam_id`) REFERENCES `online_exams`(`id`) ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        ");
-
         $db->exec("
             CREATE TABLE IF NOT EXISTS `online_exam_attempts` (
               `id` INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
@@ -375,41 +440,68 @@ class OnlineExam
               `expires_at` DATETIME NOT NULL,
               `submitted_at` DATETIME NULL,
               `tab_switches` SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-              FOREIGN KEY (`exam_id`) REFERENCES `online_exams`(`id`) ON DELETE CASCADE,
               FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
               INDEX (`exam_id`, `student_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
     }
 
-    private static function seedDefaultsIfEmpty(PDO $db): void
+    /**
+     * Content DB schema (`online_exams`, `online_exam_questions` live cleanly alongside curricula/assignments).
+     */
+    private static function ensureContentSchema(PDO $cdb): void
     {
-        $count = (int)$db->query('SELECT COUNT(*) FROM online_exams')->fetchColumn();
+        $cdb->exec("
+            CREATE TABLE IF NOT EXISTS `online_exams` (
+              `id` INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+              `curriculum_id` VARCHAR(64) NULL,
+              `course_code` VARCHAR(64) NOT NULL,
+              `code` VARCHAR(40) NOT NULL UNIQUE,
+              `title` VARCHAR(200) NOT NULL,
+              `description` TEXT NULL,
+              `duration_minutes` SMALLINT UNSIGNED NOT NULL DEFAULT 30,
+              `total_marks` DECIMAL(6,2) NOT NULL DEFAULT 50.00,
+              `passing_marks` DECIMAL(6,2) NOT NULL DEFAULT 20.00,
+              `negative_marking` DECIMAL(4,2) NOT NULL DEFAULT 0.00,
+              `max_attempts` TINYINT UNSIGNED NOT NULL DEFAULT 1,
+              `rules_json` TEXT NULL,
+              `starts_at` DATETIME NULL,
+              `ends_at` DATETIME NULL,
+              `status` ENUM('draft','published','archived') NOT NULL DEFAULT 'published',
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+
+        $cdb->exec("
+            CREATE TABLE IF NOT EXISTS `online_exam_questions` (
+              `id` INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+              `exam_id` INT UNSIGNED NOT NULL,
+              `question_order` SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+              `question_text` TEXT NOT NULL,
+              `options_json` TEXT NOT NULL,
+              `correct_option` VARCHAR(8) NOT NULL,
+              `marks` DECIMAL(5,2) NOT NULL DEFAULT 5.00,
+              `explanation` TEXT NULL,
+              FOREIGN KEY (`exam_id`) REFERENCES `online_exams`(`id`) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ");
+    }
+
+    private static function seedContentIfEmpty(PDO $cdb): void
+    {
+        $count = (int)$cdb->query('SELECT COUNT(*) FROM online_exams')->fetchColumn();
         if ($count > 0) {
             return;
         }
 
-        $subjects = [];
-        foreach ($db->query('SELECT id, code FROM subjects')->fetchAll() as $s) {
-            $subjects[strtoupper((string)$s['code'])] = (int)$s['id'];
+        $curByCode = [];
+        foreach ($cdb->query('SELECT id, code FROM curricula')->fetchAll() as $c) {
+            $curByCode[strtoupper((string)$c['code'])] = (string)$c['id'];
         }
-        $fallbackSubId = reset($subjects) ?: 0;
-        if ($fallbackSubId === 0) {
-            return;
-        }
-
-        $pickSubject = static function (array $preferredCodes) use ($subjects, $fallbackSubId): int {
-            foreach ($preferredCodes as $c) {
-                if (isset($subjects[$c])) {
-                    return $subjects[$c];
-                }
-            }
-            return $fallbackSubId;
-        };
 
         $exams = [
             [
-                'subject_id'       => $pickSubject(['CYB-401', 'CYB301']),
+                'course_code'      => 'CYB-401',
                 'code'             => 'EX-CYB401-MID',
                 'title'            => 'Network Security & Defense Fundamentals Exam',
                 'description'      => 'Timed online evaluation covering OSI/TCP-IP layers, firewall rule design, intrusion detection, and network protocol hardening.',
@@ -417,7 +509,6 @@ class OnlineExam
                 'total_marks'      => 50.00,
                 'passing_marks'    => 20.00,
                 'negative_marking' => 0.00,
-                'max_attempts'     => 1,
                 'starts_at'        => date('Y-m-d H:i:s', strtotime('-7 days')),
                 'ends_at'          => date('Y-m-d H:i:s', strtotime('+45 days')),
                 'rules'            => [
@@ -428,212 +519,109 @@ class OnlineExam
                     'Avoid switching browser tabs or opening external tools during the live test.',
                 ],
                 'questions' => [
-                    [
-                        'text' => 'Which OSI model layer is primarily responsible for logical IP addressing and packet routing across networks?',
-                        'opts' => [['key' => 'A', 'text' => 'Data Link Layer (Layer 2)'], ['key' => 'B', 'text' => 'Network Layer (Layer 3)'], ['key' => 'C', 'text' => 'Transport Layer (Layer 4)'], ['key' => 'D', 'text' => 'Session Layer (Layer 5)']],
-                        'ans'  => 'B',
-                        'exp'  => 'Layer 3 (Network Layer) handles logical IP addressing and routing decisions between networks.',
-                    ],
-                    [
-                        'text' => 'What is the exact sequence of TCP control flags during a standard TCP three-way handshake?',
-                        'opts' => [['key' => 'A', 'text' => 'SYN → ACK → FIN'], ['key' => 'B', 'text' => 'SYN → SYN-ACK → ACK'], ['key' => 'C', 'text' => 'ACK → SYN → SYN-ACK'], ['key' => 'D', 'text' => 'SYN-ACK → SYN → ACK']],
-                        'ans'  => 'B',
-                        'exp'  => 'The client sends SYN, the server responds with SYN-ACK, and the client completes the handshake with ACK.',
-                    ],
-                    [
-                        'text' => 'Unlike an Intrusion Detection System (IDS), what key capability does an inline Intrusion Prevention System (IPS) perform?',
-                        'opts' => [['key' => 'A', 'text' => 'Only logs alerts passively for SOC analysts'], ['key' => 'B', 'text' => 'Actively drops or blocks malicious traffic in real time'], ['key' => 'C', 'text' => 'Replaces DNS resolution across VLANs'], ['key' => 'D', 'text' => 'Encrypts physical Ethernet frames at Layer 1']],
-                        'ans'  => 'B',
-                        'exp'  => 'An IPS sits inline and actively blocks/drops malicious packets matching signatures or anomaly policies.',
-                    ],
-                    [
-                        'text' => 'Which port number does SSH (Secure Shell) listen on by default?',
-                        'opts' => [['key' => 'A', 'text' => 'Port 21'], ['key' => 'B', 'text' => 'Port 22'], ['key' => 'C', 'text' => 'Port 23'], ['key' => 'D', 'text' => 'Port 443']],
-                        'ans'  => 'B',
-                        'exp'  => 'SSH uses TCP Port 22 by default, whereas Telnet uses Port 23 and FTP uses Port 21.',
-                    ],
-                    [
-                        'text' => 'In a stateful packet-filtering firewall, what distinguishes it from a stateless firewall?',
-                        'opts' => [['key' => 'A', 'text' => 'It inspects only MAC addresses'], ['key' => 'B', 'text' => 'It tracks active connection state tables across sessions'], ['key' => 'C', 'text' => 'It disables NAT translation on egress interfaces'], ['key' => 'D', 'text' => 'It operates solely offline on captured PCAP files']],
-                        'ans'  => 'B',
-                        'exp'  => 'Stateful firewalls maintain a state table to validate whether incoming packets belong to an established session.',
-                    ],
-                    [
-                        'text' => 'Which attack involves sending falsified ARP replies over a local LAN to associate the attacker’s MAC address with the gateway IP?',
-                        'opts' => [['key' => 'A', 'text' => 'BGP Hijacking'], ['key' => 'B', 'text' => 'ARP Spoofing / Cache Poisoning'], ['key' => 'C', 'text' => 'DNS Zone Transfer'], ['key' => 'D', 'text' => 'SYN Flood']],
-                        'ans'  => 'B',
-                        'exp'  => 'ARP spoofing poisons hosts’ ARP caches on a LAN segment to intercept traffic via Man-in-the-Middle.',
-                    ],
-                    [
-                        'text' => 'What subnet mask corresponds to the CIDR notation /26?',
-                        'opts' => [['key' => 'A', 'text' => '255.255.255.128'], ['key' => 'B', 'text' => '255.255.255.192'], ['key' => 'C', 'text' => '255.255.255.224'], ['key' => 'D', 'text' => '255.255.255.240']],
-                        'ans'  => 'B',
-                        'exp'  => '/26 borrows 2 bits from the last octet (128 + 64 = 192), yielding 255.255.255.192.',
-                    ],
-                    [
-                        'text' => 'Which Linux command displays active listening sockets and their associated process IDs in modern distributions?',
-                        'opts' => [['key' => 'A', 'text' => 'ss -tulnp'], ['key' => 'B', 'text' => 'df -h'], ['key' => 'C', 'text' => 'chmod 600'], ['key' => 'D', 'text' => 'tar -xzf']],
-                        'ans'  => 'A',
-                        'exp'  => '`ss -tulnp` inspects TCP/UDP listening sockets (`-tuln`) along with owning processes (`-p`).',
-                    ],
-                    [
-                        'text' => 'Why should a firewall follow the "Default Deny" principle on inbound rules?',
-                        'opts' => [['key' => 'A', 'text' => 'To speed up routing table convergence'], ['key' => 'B', 'text' => 'To block all traffic unless explicitly permitted by policy'], ['key' => 'C', 'text' => 'To allow ICMP echo floods on every interface'], ['key' => 'D', 'text' => 'To bypass TLS certificate verification']],
-                        'ans'  => 'B',
-                        'exp'  => 'Default Deny minimizes attack surface by dropping everything except explicitly authorized services.',
-                    ],
-                    [
-                        'text' => 'Which Wireshark display filter isolates only HTTP POST requests in a packet capture?',
-                        'opts' => [['key' => 'A', 'text' => 'tcp.port == 22'], ['key' => 'B', 'text' => 'http.request.method == "POST"'], ['key' => 'C', 'text' => 'dns.qry.type == 1'], ['key' => 'D', 'text' => 'arp.opcode == 2']],
-                        'ans'  => 'B',
-                        'exp'  => '`http.request.method == "POST"` matches HTTP POST request packets in Wireshark.',
-                    ],
+                    ['text' => 'Which OSI model layer is primarily responsible for logical IP addressing and packet routing across networks?', 'opts' => [['key' => 'A', 'text' => 'Data Link Layer (Layer 2)'], ['key' => 'B', 'text' => 'Network Layer (Layer 3)'], ['key' => 'C', 'text' => 'Transport Layer (Layer 4)'], ['key' => 'D', 'text' => 'Session Layer (Layer 5)']], 'ans' => 'B', 'exp' => 'Layer 3 (Network Layer) handles logical IP addressing and routing decisions between networks.'],
+                    ['text' => 'What is the exact sequence of TCP control flags during a standard TCP three-way handshake?', 'opts' => [['key' => 'A', 'text' => 'SYN → ACK → FIN'], ['key' => 'B', 'text' => 'SYN → SYN-ACK → ACK'], ['key' => 'C', 'text' => 'ACK → SYN → SYN-ACK'], ['key' => 'D', 'text' => 'SYN-ACK → SYN → ACK']], 'ans' => 'B', 'exp' => 'The client sends SYN, the server responds with SYN-ACK, and the client completes the handshake with ACK.'],
+                    ['text' => 'Unlike an Intrusion Detection System (IDS), what key capability does an inline Intrusion Prevention System (IPS) perform?', 'opts' => [['key' => 'A', 'text' => 'Only logs alerts passively for SOC analysts'], ['key' => 'B', 'text' => 'Actively drops or blocks malicious traffic in real time'], ['key' => 'C', 'text' => 'Replaces DNS resolution across VLANs'], ['key' => 'D', 'text' => 'Encrypts physical Ethernet frames at Layer 1']], 'ans' => 'B', 'exp' => 'An IPS sits inline and actively blocks/drops malicious packets matching signatures or anomaly policies.'],
+                    ['text' => 'Which port number does SSH (Secure Shell) listen on by default?', 'opts' => [['key' => 'A', 'text' => 'Port 21'], ['key' => 'B', 'text' => 'Port 22'], ['key' => 'C', 'text' => 'Port 23'], ['key' => 'D', 'text' => 'Port 443']], 'ans' => 'B', 'exp' => 'SSH uses TCP Port 22 by default.'],
+                    ['text' => 'In a stateful packet-filtering firewall, what distinguishes it from a stateless firewall?', 'opts' => [['key' => 'A', 'text' => 'It inspects only MAC addresses'], ['key' => 'B', 'text' => 'It tracks active connection state tables across sessions'], ['key' => 'C', 'text' => 'It disables NAT translation on egress interfaces'], ['key' => 'D', 'text' => 'It operates solely offline on captured PCAP files']], 'ans' => 'B', 'exp' => 'Stateful firewalls maintain connection state tables to validate packets belonging to active sessions.'],
+                    ['text' => 'Which attack involves sending falsified ARP replies over a local LAN to associate the attacker’s MAC address with the gateway IP?', 'opts' => [['key' => 'A', 'text' => 'BGP Hijacking'], ['key' => 'B', 'text' => 'ARP Spoofing / Cache Poisoning'], ['key' => 'C', 'text' => 'DNS Zone Transfer'], ['key' => 'D', 'text' => 'SYN Flood']], 'ans' => 'B', 'exp' => 'ARP spoofing poisons LAN hosts’ ARP tables to intercept local traffic via MitM.'],
+                    ['text' => 'What subnet mask corresponds to the CIDR notation /26?', 'opts' => [['key' => 'A', 'text' => '255.255.255.128'], ['key' => 'B', 'text' => '255.255.255.192'], ['key' => 'C', 'text' => '255.255.255.224'], ['key' => 'D', 'text' => '255.255.255.240']], 'ans' => 'B', 'exp' => '/26 sets 2 host-borrowed bits in the final octet: 128 + 64 = 192.'],
+                    ['text' => 'Which Linux command displays active listening sockets and their associated process IDs in modern distributions?', 'opts' => [['key' => 'A', 'text' => 'ss -tulnp'], ['key' => 'B', 'text' => 'df -h'], ['key' => 'C', 'text' => 'chmod 600'], ['key' => 'D', 'text' => 'tar -xzf']], 'ans' => 'A', 'exp' => '`ss -tulnp` inspects listening sockets along with owning PIDs.'],
+                    ['text' => 'Why should a firewall follow the "Default Deny" principle on inbound rules?', 'opts' => [['key' => 'A', 'text' => 'To speed up routing table convergence'], ['key' => 'B', 'text' => 'To block all traffic unless explicitly permitted by policy'], ['key' => 'C', 'text' => 'To allow ICMP echo floods on every interface'], ['key' => 'D', 'text' => 'To bypass TLS certificate verification']], 'ans' => 'B', 'exp' => 'Default Deny minimizes exposed attack surface to only whitelisted services.'],
+                    ['text' => 'Which Wireshark display filter isolates only HTTP POST requests in a packet capture?', 'opts' => [['key' => 'A', 'text' => 'tcp.port == 22'], ['key' => 'B', 'text' => 'http.request.method == "POST"'], ['key' => 'C', 'text' => 'dns.qry.type == 1'], ['key' => 'D', 'text' => 'arp.opcode == 2']], 'ans' => 'B', 'exp' => '`http.request.method == "POST"` matches HTTP POST frames cleanly.'],
                 ],
             ],
             [
-                'subject_id'       => $pickSubject(['CYB302', 'CYB-401']),
-                'code'             => 'EX-CYB302-APPSEC',
-                'title'            => 'OWASP Top 10 & Web Exploitation Online Test',
-                'description'      => 'Assess your understanding of web vulnerabilities, SQL injection defense, XSS mitigation, CSRF protection, and secure authentication.',
-                'duration_minutes' => 30,
-                'total_marks'      => 40.00,
-                'passing_marks'    => 16.00,
-                'negative_marking' => 1.00,
-                'max_attempts'     => 1,
-                'starts_at'        => date('Y-m-d H:i:s', strtotime('-3 days')),
+                'course_code'      => 'DSC-402',
+                'code'             => 'EX-DSC402-ML',
+                'title'            => 'Python Statistics & Supervised ML Online Exam',
+                'description'      => 'Covers NumPy vectorization, hypothesis testing, gradient descent, regularization, and classification evaluation metrics.',
+                'duration_minutes' => 35,
+                'total_marks'      => 25.00,
+                'passing_marks'    => 10.00,
+                'negative_marking' => 0.00,
+                'starts_at'        => date('Y-m-d H:i:s', strtotime('-2 days')),
                 'ends_at'          => date('Y-m-d H:i:s', strtotime('+30 days')),
                 'rules'            => [
-                    'You have 30 minutes to complete 8 questions (5 marks each, 40 marks total).',
-                    'Negative marking applies: 1.00 mark is deducted for each incorrect answer.',
-                    'Passing threshold is 16 marks (40%).',
-                    'Once started, the exam cannot be paused and submits automatically when time reaches 00:00.',
+                    'Duration is 35 minutes for 5 analytical multiple-choice questions (5 marks each).',
+                    'Passing requirement is 10 marks (40%) with no negative marking.',
+                    'Your progress is auto-saved; avoid refreshing or leaving the exam tab.',
                 ],
                 'questions' => [
-                    [
-                        'text' => 'Which defensive coding practice is most effective at preventing SQL Injection (SQLi)?',
-                        'opts' => [['key' => 'A', 'text' => 'Using prepared statements with parameterized queries'], ['key' => 'B', 'text' => 'Encoding SQL strings in Base64'], ['key' => 'C', 'text' => 'Hiding database error messages only in CSS'], ['key' => 'D', 'text' => 'Disabling HTTPS on login endpoints']],
-                        'ans'  => 'A',
-                        'exp'  => 'Prepared statements separate SQL structure from user-supplied parameters so input cannot alter query syntax.',
-                    ],
-                    [
-                        'text' => 'Which HTTP cookie attribute prevents client-side JavaScript (`document.cookie`) from reading session tokens?',
-                        'opts' => [['key' => 'A', 'text' => 'HttpOnly'], ['key' => 'B', 'text' => 'Max-Age'], ['key' => 'C', 'text' => 'Domain'], ['key' => 'D', 'text' => 'Path=/']],
-                        'ans'  => 'A',
-                        'exp'  => '`HttpOnly` blocks access to cookies via `document.cookie`, mitigating session theft via XSS.',
-                    ],
-                    [
-                        'text' => 'What vulnerability occurs when an application checks authentication but fails to verify whether the user is authorized to access another user’s record ID?',
-                        'opts' => [['key' => 'A', 'text' => 'IDOR (Insecure Direct Object Reference)'], ['key' => 'B', 'text' => 'DNS Rebinding'], ['key' => 'C', 'text' => 'Buffer Overflow'], ['key' => 'D', 'text' => 'Clickjacking']],
-                        'ans'  => 'A',
-                        'exp'  => 'IDOR / Broken Object Level Authorization lets attackers manipulate identifiers to access unauthorized records.',
-                    ],
-                    [
-                        'text' => 'Which defense protects state-changing POST requests against Cross-Site Request Forgery (CSRF)?',
-                        'opts' => [['key' => 'A', 'text' => 'Unpredictable per-session CSRF token validation'], ['key' => 'B', 'text' => 'Removing all HTML form labels'], ['key' => 'C', 'text' => 'Compressing payloads with gzip'], ['key' => 'D', 'text' => 'Using MD5 for asset filenames']],
-                        'ans'  => 'A',
-                        'exp'  => 'Validating a secret, unpredictable anti-CSRF token (alongside SameSite cookies) stops forged cross-origin requests.',
-                    ],
-                    [
-                        'text' => 'Why is `PASSWORD_BCRYPT` or Argon2id preferred over raw SHA-256 for storing user passwords?',
-                        'opts' => [['key' => 'A', 'text' => 'Bcrypt/Argon2 include automatic salting and configurable slow work factors'], ['key' => 'B', 'text' => 'SHA-256 cannot hash strings longer than 8 characters'], ['key' => 'C', 'text' => 'Bcrypt allows passwords to be decrypted cleanly'], ['key' => 'D', 'text' => 'Argon2 bypasses server-side verification']],
-                        'ans'  => 'A',
-                        'exp'  => 'Password hashing algorithms like Argon2id and bcrypt use unique salts and memory/CPU cost to resist brute-force cracking.',
-                    ],
-                    [
-                        'text' => 'What security risk does Server-Side Request Forgery (SSRF) exploit?',
-                        'opts' => [['key' => 'A', 'text' => 'Inducing a backend server to make HTTP/network requests to unintended internal destinations'], ['key' => 'B', 'text' => 'Injecting CSS rules into browser stylesheets'], ['key' => 'C', 'text' => 'Brute-forcing SSH keys directly over port 22'], ['key' => 'D', 'text' => 'Modifying local browser bookmarks']],
-                        'ans'  => 'A',
-                        'exp'  => 'SSRF tricks a server into fetching attacker-controlled URLs, often targeting internal metadata services or private IPs.',
-                    ],
-                    [
-                        'text' => 'Which HTTP response header instructs browsers not to render a page inside an `<iframe>` on untrusted origins?',
-                        'opts' => [['key' => 'A', 'text' => 'X-Frame-Options / CSP frame-ancestors'], ['key' => 'B', 'text' => 'Cache-Control: public'], ['key' => 'C', 'text' => 'Accept-Encoding: br'], ['key' => 'D', 'text' => 'Server: Apache']],
-                        'ans'  => 'A',
-                        'exp'  => '`X-Frame-Options` and CSP `frame-ancestors` defend against UI redressing / clickjacking.',
-                    ],
-                    [
-                        'text' => 'Context-aware HTML output escaping (`htmlspecialchars` with `ENT_QUOTES`) primarily defends against:',
-                        'opts' => [['key' => 'A', 'text' => 'Cross-Site Scripting (XSS)'], ['key' => 'B', 'text' => 'ARP Cache Poisoning'], ['key' => 'C', 'text' => 'ICMP Floods'], ['key' => 'D', 'text' => 'Hard drive failure']],
-                        'ans'  => 'A',
-                        'exp'  => 'Escaping `<`, `>`, `&`, `"`, and `\'` prevents untrusted data from being interpreted as executable HTML/JS.',
-                    ],
+                    ['text' => 'Which metric evaluates binary classifiers across all classification probability thresholds using TPR vs FPR?', 'opts' => [['key' => 'A', 'text' => 'ROC-AUC'], ['key' => 'B', 'text' => 'R-Squared'], ['key' => 'C', 'text' => 'Mean Absolute Error'], ['key' => 'D', 'text' => 'Silhouette Score']], 'ans' => 'A', 'exp' => 'ROC-AUC measures discrimination across decision thresholds.'],
+                    ['text' => 'What penalty term does Ridge (L2) regression add to Ordinary Least Squares?', 'opts' => [['key' => 'A', 'text' => 'Sum of squared coefficients multiplied by lambda'], ['key' => 'B', 'text' => 'Absolute sum of target residuals'], ['key' => 'C', 'text' => 'Number of categorical columns'], ['key' => 'D', 'text' => 'Tree depth squared']], 'ans' => 'A', 'exp' => 'L2 regularization penalizes the squared L2 norm of weights.'],
+                    ['text' => 'Which Pandas method avoids data leakage when computing rolling features within grouped series?', 'opts' => [['key' => 'A', 'text' => 'groupby(...).rolling(...)'], ['key' => 'B', 'text' => 'drop_duplicates()'], ['key' => 'C', 'text' => 'melt()'], ['key' => 'D', 'text' => 'to_clipboard()']], 'ans' => 'A', 'exp' => 'Grouping before rolling keeps window calculations strictly scoped per entity.'],
+                    ['text' => 'Why should scalers like StandardScaler be fit exclusively on the training fold before transforming validation/test folds?', 'opts' => [['key' => 'A', 'text' => 'To prevent distribution leakage from held-out evaluation data'], ['key' => 'B', 'text' => 'Because test sets contain no numeric features'], ['key' => 'C', 'text' => 'StandardScaler deletes test columns otherwise'], ['key' => 'D', 'text' => 'Cross-validation ignores training data']], 'ans' => 'A', 'exp' => 'Fitting scalers on test splits leaks mean and variance statistics.'],
+                    ['text' => 'Which interpretability framework computes game-theoretic additive feature contributions per prediction?', 'opts' => [['key' => 'A', 'text' => 'SHAP (SHapley Additive exPlanations)'], ['key' => 'B', 'text' => 'K-Means++'], ['key' => 'C', 'text' => 'PCA'], ['key' => 'D', 'text' => 'One-Hot Encoding']], 'ans' => 'A', 'exp' => 'SHAP attributes marginal contributions via Shapley values.'],
                 ],
             ],
             [
-                'subject_id'       => $pickSubject(['CYB303', 'CYB-401']),
-                'code'             => 'EX-CYB303-CRYPTO',
-                'title'            => 'Applied Cryptography & PKI Final Assessment',
-                'description'      => 'Scheduled online test covering symmetric encryption modes, asymmetric key exchange, digital signatures, and TLS PKI validation.',
-                'duration_minutes' => 40,
-                'total_marks'      => 30.00,
-                'passing_marks'    => 12.00,
-                'negative_marking' => 0.00,
-                'max_attempts'     => 1,
-                'starts_at'        => date('Y-m-d H:i:s', strtotime('+5 days')),
-                'ends_at'          => date('Y-m-d H:i:s', strtotime('+25 days')),
+                'course_code'      => 'OPS-403',
+                'code'             => 'EX-OPS403-K8S',
+                'title'            => 'Docker, Kubernetes & Terraform Online Test',
+                'description'      => 'Evaluate container isolation, multi-stage builds, Kubernetes Ingress/RBAC policies, and Terraform remote state workflows.',
+                'duration_minutes' => 30,
+                'total_marks'      => 25.00,
+                'passing_marks'    => 10.00,
+                'negative_marking' => 0.50,
+                'starts_at'        => date('Y-m-d H:i:s', strtotime('-1 day')),
+                'ends_at'          => date('Y-m-d H:i:s', strtotime('+28 days')),
                 'rules'            => [
-                    'This scheduled exam opens on the scheduled start window.',
-                    'Duration: 40 minutes for 6 questions (5 marks each, 30 marks total).',
-                    'Minimum 12 marks required to pass; no negative marking.',
+                    'Duration is 30 minutes across 5 Kubernetes & DevOps scenarios (5 marks each).',
+                    'Negative marking: -0.50 mark per wrong answer.',
+                    'Minimum passing score is 10 marks.',
                 ],
                 'questions' => [
-                    [
-                        'text' => 'Why does AES-GCM outperform AES-ECB for encrypting sensitive multi-block payloads?',
-                        'opts' => [['key' => 'A', 'text' => 'AES-GCM provides authenticated encryption (confidentiality + integrity) and hides block patterns'], ['key' => 'B', 'text' => 'AES-ECB requires asymmetric RSA certificates per byte'], ['key' => 'C', 'text' => 'AES-GCM requires no initialization vector or nonce'], ['key' => 'D', 'text' => 'AES-ECB uses 1024-bit blocks only']],
-                        'ans'  => 'A',
-                        'exp'  => 'AES-ECB leaks identical plaintext blocks, whereas AES-GCM supplies AEAD confidentiality and tamper detection.',
-                    ],
-                    [
-                        'text' => 'How is a digital signature created by the sender of a message?',
-                        'opts' => [['key' => 'A', 'text' => 'Hashing the message and signing/encrypting the digest with the sender’s private key'], ['key' => 'B', 'text' => 'Encrypting the entire file using the sender’s public key'], ['key' => 'C', 'text' => 'Compressing the message with ZIP'], ['key' => 'D', 'text' => 'Encoding the username in Base64']],
-                        'ans'  => 'A',
-                        'exp'  => 'A digital signature signs a cryptographic hash with the sender’s private key so anyone can verify with the public key.',
-                    ],
-                    [
-                        'text' => 'What property ensures past TLS session traffic cannot be decrypted even if the server’s long-term private key is later compromised?',
-                        'opts' => [['key' => 'A', 'text' => 'Perfect Forward Secrecy (PFS) via ephemeral Diffie-Hellman (ECDHE)'], ['key' => 'B', 'text' => 'Static RSA key transport'], ['key' => 'C', 'text' => 'HTTP Keep-Alive'], ['key' => 'D', 'text' => 'DNSSEC caching']],
-                        'ans'  => 'A',
-                        'exp'  => 'Ephemeral key exchanges (ECDHE) generate unique session keys discarded after each session.',
-                    ],
-                    [
-                        'text' => 'What is the role of a Certificate Authority (CA) in Public Key Infrastructure (PKI)?',
-                        'opts' => [['key' => 'A', 'text' => 'Cryptographically signing digital certificates to bind public keys to verified identities'], ['key' => 'B', 'text' => 'Storing all users’ plaintext passwords'], ['key' => 'C', 'text' => 'Assigning private IPv4 addresses via DHCP'], ['key' => 'D', 'text' => 'Scanning ports on client laptops']],
-                        'ans'  => 'A',
-                        'exp'  => 'Trusted CAs issue and sign X.509 certificates so clients can verify server public keys authentically.',
-                    ],
-                    [
-                        'text' => 'Which output size (in bits) does the SHA-256 cryptographic hash function produce?',
-                        'opts' => [['key' => 'A', 'text' => '128 bits'], ['key' => 'B', 'text' => '256 bits'], ['key' => 'C', 'text' => '512 bits'], ['key' => 'D', 'text' => '1024 bits']],
-                        'ans'  => 'B',
-                        'exp'  => 'SHA-256 produces a fixed 256-bit (32-byte / 64 hex character) digest.',
-                    ],
-                    [
-                        'text' => 'Which cryptographic primitive guarantees both message integrity and origin authenticity using a shared secret key?',
-                        'opts' => [['key' => 'A', 'text' => 'HMAC (Hash-based Message Authentication Code)'], ['key' => 'B', 'text' => 'Plain CRC32 checksum'], ['key' => 'C', 'text' => 'ROT13 cipher'], ['key' => 'D', 'text' => 'Base64 URL encoding']],
-                        'ans'  => 'A',
-                        'exp'  => 'HMAC combines a cryptographic hash function with a secret key to verify both integrity and authenticity.',
-                    ],
+                    ['text' => 'Why are multi-stage Dockerfiles recommended for production microservices?', 'opts' => [['key' => 'A', 'text' => 'They omit compilers/build tools from the final runtime image, shrinking size and CVEs'], ['key' => 'B', 'text' => 'They run containers automatically as UID 0'], ['key' => 'C', 'text' => 'They bypass image checksum verification'], ['key' => 'D', 'text' => 'They disable TCP networking']], 'ans' => 'A', 'exp' => 'Multi-stage builds copy only compiled artifacts into a minimal runtime stage.'],
+                    ['text' => 'Which Kubernetes object enforces HTTP/HTTPS host and path routing to internal Services?', 'opts' => [['key' => 'A', 'text' => 'Ingress'], ['key' => 'B', 'text' => 'ConfigMap'], ['key' => 'C', 'text' => 'DaemonSet'], ['key' => 'D', 'text' => 'ServiceAccount']], 'ans' => 'A', 'exp' => 'Ingress routes external HTTP(S) traffic into cluster Services.'],
+                    ['text' => 'What Linux kernel mechanism limits a container’s CPU and memory consumption?', 'opts' => [['key' => 'A', 'text' => 'Control Groups (cgroups)'], ['key' => 'B', 'text' => 'cron'], ['key' => 'C', 'text' => 'resolv.conf'], ['key' => 'D', 'text' => 'fstab']], 'ans' => 'A', 'exp' => 'cgroups enforce CPU, memory, and I/O limits per container process tree.'],
+                    ['text' => 'What is the purpose of Terraform state locking (e.g., via S3 + DynamoDB or backend lock)?', 'opts' => [['key' => 'A', 'text' => 'Preventing concurrent `terraform apply` runs from corrupting shared infrastructure state'], ['key' => 'B', 'text' => 'Encrypting SSH private keys inside Git'], ['key' => 'C', 'text' => 'Restarting NGINX automatically'], ['key' => 'D', 'text' => 'Deleting all cloud resources nightly']], 'ans' => 'A', 'exp' => 'State locking serializes writes so parallel pipelines cannot race on state files.'],
+                    ['text' => 'In SRE observability, which PromQL function calculates the per-second average rate of increase of a counter metric?', 'opts' => [['key' => 'A', 'text' => 'rate()'], ['key' => 'B', 'text' => 'chmod()'], ['key' => 'C', 'text' => 'grep()'], ['key' => 'D', 'text' => 'ping()']], 'ans' => 'A', 'exp' => '`rate(metric[5m])` computes per-second growth while handling counter resets.'],
+                ],
+            ],
+            [
+                'course_code'      => 'FLT-404',
+                'code'             => 'EX-FLT404-DART',
+                'title'            => 'Dart 3, Flutter Widgets & Riverpod Quiz',
+                'description'      => 'Timed check covering widget lifecycle, BuildContext, Sliver scrolling, and Riverpod state management.',
+                'duration_minutes' => 25,
+                'total_marks'      => 25.00,
+                'passing_marks'    => 10.00,
+                'negative_marking' => 0.00,
+                'starts_at'        => date('Y-m-d H:i:s', strtotime('+3 days')),
+                'ends_at'          => date('Y-m-d H:i:s', strtotime('+25 days')),
+                'rules'            => [
+                    'Scheduled assessment opens in 3 days for 25 minutes.',
+                    '5 questions totaling 25 marks; minimum 10 marks to pass.',
+                ],
+                'questions' => [
+                    ['text' => 'Which Flutter widget lets you combine multiple scrollable headers, grids, and lists inside one unified scroll area?', 'opts' => [['key' => 'A', 'text' => 'CustomScrollView with Slivers'], ['key' => 'B', 'text' => 'TextField'], ['key' => 'C', 'text' => 'Spacer'], ['key' => 'D', 'text' => 'Divider']], 'ans' => 'A', 'exp' => 'CustomScrollView composes SliverAppBar, SliverList, and SliverGrid.'],
+                    ['text' => 'Why should `const` constructors be applied to static Flutter widgets wherever possible?', 'opts' => [['key' => 'A', 'text' => 'Flutter short-circuits element rebuild work because identical const instances are canonicalized'], ['key' => 'B', 'text' => 'Dart requires const on every network request'], ['key' => 'C', 'text' => 'Const widgets disable hot reload completely'], ['key' => 'D', 'text' => 'It converts iOS apps into SQL']], 'ans' => 'A', 'exp' => 'Canonicalized `const` widgets preserve identity so rebuilds skip unchanged subtrees.'],
+                    ['text' => 'What Riverpod widget must wrap the root of a Flutter application so providers work everywhere?', 'opts' => [['key' => 'A', 'text' => 'ProviderScope'], ['key' => 'B', 'text' => 'MaterialAppBar'], ['key' => 'C', 'text' => 'ScaffoldMessenger'], ['key' => 'D', 'text' => 'SingleChildScrollView']], 'ans' => 'A', 'exp' => '`ProviderScope` holds the state container for Riverpod providers.'],
+                    ['text' => 'Which Dart keyword turns a synchronous function into one returning a `Future` cleanly?', 'opts' => [['key' => 'A', 'text' => 'async'], ['key' => 'B', 'text' => 'typedef'], ['key' => 'C', 'text' => 'sealed'], ['key' => 'D', 'text' => 'mixin']], 'ans' => 'A', 'exp' => 'Marking a body `async` enables `await` and wraps returns in a `Future`.'],
+                    ['text' => 'Which storage mechanism should store sensitive JWT access/refresh tokens on mobile devices instead of plain SharedPreferences?', 'opts' => [['key' => 'A', 'text' => 'FlutterSecureStorage (Keychain / EncryptedSharedPreferences)'], ['key' => 'B', 'text' => 'Debug console logs'], ['key' => 'C', 'text' => 'Public assets folder'], ['key' => 'D', 'text' => 'URL query parameters']], 'ans' => 'A', 'exp' => 'FlutterSecureStorage protects tokens inside iOS Keychain and Android Keystore.'],
                 ],
             ],
         ];
 
-        $insExam = $db->prepare("
+        $insExam = $cdb->prepare("
             INSERT INTO online_exams
-                (subject_id, code, title, description, duration_minutes, total_marks, passing_marks, negative_marking, max_attempts, rules_json, starts_at, ends_at, status)
+                (curriculum_id, course_code, code, title, description, duration_minutes, total_marks, passing_marks, negative_marking, max_attempts, rules_json, starts_at, ends_at, status)
             VALUES
-                (:sid, :code, :title, :descr, :dur, :tmarks, :pmarks, :neg, :maxa, :rules, :starts, :ends, 'published')
+                (:cid, :ccode, :code, :title, :descr, :dur, :tmarks, :pmarks, :neg, 1, :rules, :starts, :ends, 'published')
         ");
-
-        $insQ = $db->prepare("
+        $insQ = $cdb->prepare("
             INSERT INTO online_exam_questions
                 (exam_id, question_order, question_text, options_json, correct_option, marks, explanation)
             VALUES
-                (:eid, :ord, :qtext, :opts, :ans, :marks, :exp)
+                (:eid, :ord, :qtext, :opts, :ans, 5.00, :exp)
         ");
 
         foreach ($exams as $ex) {
+            $cc = strtoupper($ex['course_code']);
             $insExam->execute([
-                'sid'    => $ex['subject_id'],
+                'cid'    => $curByCode[$cc] ?? null,
+                'ccode'  => $cc,
                 'code'   => $ex['code'],
                 'title'  => $ex['title'],
                 'descr'  => $ex['description'],
@@ -641,12 +629,11 @@ class OnlineExam
                 'tmarks' => $ex['total_marks'],
                 'pmarks' => $ex['passing_marks'],
                 'neg'    => $ex['negative_marking'],
-                'maxa'   => $ex['max_attempts'],
                 'rules'  => json_encode($ex['rules'], JSON_UNESCAPED_UNICODE),
                 'starts' => $ex['starts_at'],
                 'ends'   => $ex['ends_at'],
             ]);
-            $examId = (int)$db->lastInsertId();
+            $examId = (int)$cdb->lastInsertId();
             foreach ($ex['questions'] as $idx => $q) {
                 $insQ->execute([
                     'eid'   => $examId,
@@ -654,7 +641,6 @@ class OnlineExam
                     'qtext' => $q['text'],
                     'opts'  => json_encode($q['opts'], JSON_UNESCAPED_UNICODE),
                     'ans'   => $q['ans'],
-                    'marks' => 5.00,
                     'exp'   => $q['exp'],
                 ]);
             }

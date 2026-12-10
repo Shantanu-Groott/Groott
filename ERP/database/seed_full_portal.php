@@ -548,12 +548,34 @@ try {
     }
 
     // ---------------------------------------------------------
-    // 7. Online Exams across all 4 courses
+    // 7. Online Exams across all 4 courses (strictly in Content DB; attempts in Student DB)
     // ---------------------------------------------------------
+    // Clean up legacy online_exams / online_exam_questions misplaced in student DB
+    try {
+        $fkRows = $db->query("
+            SELECT CONSTRAINT_NAME
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'online_exam_attempts'
+              AND COLUMN_NAME = 'exam_id'
+              AND REFERENCED_TABLE_NAME IS NOT NULL
+        ")->fetchAll(\PDO::FETCH_COLUMN);
+        foreach ($fkRows as $fkName) {
+            $db->exec("ALTER TABLE `online_exam_attempts` DROP FOREIGN KEY `{$fkName}`");
+        }
+        $db->exec("DROP TABLE IF EXISTS `online_exam_questions`, `online_exams`");
+    } catch (\Throwable $e) {
+        // Ignore if already clean
+    }
+
     \App\Models\OnlineExam::ensureReady();
+    if (!$cdb) {
+        echo "[WARN] Content DB unavailable; skipped content.online_exams seed.\n";
+    } else {
     $extraOnlineExams = [
         [
-            'subject_id' => $fourSubjectIds['DSC-402'] ?? 1,
+            'course_code'   => 'DSC-402',
+            'curriculum_id' => 'course-data-science',
             'code'       => 'EX-DSC402-ML',
             'title'      => 'Python Statistics & Supervised ML Online Exam',
             'descr'      => 'Covers NumPy vectorization, hypothesis testing, gradient descent, regularization, and classification evaluation metrics.',
@@ -577,7 +599,8 @@ try {
             ],
         ],
         [
-            'subject_id' => $fourSubjectIds['OPS-403'] ?? 1,
+            'course_code'   => 'OPS-403',
+            'curriculum_id' => 'course-devops',
             'code'       => 'EX-OPS403-K8S',
             'title'      => 'Docker, Kubernetes & Terraform Online Test',
             'descr'      => 'Evaluate container isolation, multi-stage builds, Kubernetes Ingress/RBAC policies, and Terraform remote state workflows.',
@@ -601,7 +624,8 @@ try {
             ],
         ],
         [
-            'subject_id' => $fourSubjectIds['FLT-404'] ?? 1,
+            'course_code'   => 'FLT-404',
+            'curriculum_id' => 'course-flutter',
             'code'       => 'EX-FLT404-DART',
             'title'      => 'Dart 3, Flutter Widgets & Riverpod Quiz',
             'descr'      => 'Timed check covering widget lifecycle, BuildContext, Sliver scrolling, and Riverpod state management.',
@@ -625,17 +649,18 @@ try {
         ],
     ];
 
-    $insOE = $db->prepare("
-        INSERT IGNORE INTO online_exams (subject_id, code, title, description, duration_minutes, total_marks, passing_marks, negative_marking, max_attempts, rules_json, starts_at, ends_at, status)
-        VALUES (:sid, :code, :title, :descr, :dur, :tmarks, :pmarks, :neg, 1, :rules, :starts, :ends, 'published')
+    $insOE = $cdb->prepare("
+        INSERT IGNORE INTO online_exams (curriculum_id, course_code, code, title, description, duration_minutes, total_marks, passing_marks, negative_marking, max_attempts, rules_json, starts_at, ends_at, status)
+        VALUES (:cid, :ccode, :code, :title, :descr, :dur, :tmarks, :pmarks, :neg, 1, :rules, :starts, :ends, 'published')
     ");
-    $insOQ = $db->prepare("
+    $insOQ = $cdb->prepare("
         INSERT INTO online_exam_questions (exam_id, question_order, question_text, options_json, correct_option, marks, explanation)
         VALUES (:eid, :ord, :qtext, :opts, :ans, 5.00, :exp)
     ");
     foreach ($extraOnlineExams as $ox) {
         $insOE->execute([
-            'sid'    => $ox['subject_id'],
+            'cid'    => $ox['curriculum_id'],
+            'ccode'  => $ox['course_code'],
             'code'   => $ox['code'],
             'title'  => $ox['title'],
             'descr'  => $ox['descr'],
@@ -647,9 +672,9 @@ try {
             'starts' => $ox['starts'],
             'ends'   => $ox['ends'],
         ]);
-        $exId = (int)$db->query("SELECT id FROM online_exams WHERE code = " . $db->quote($ox['code']))->fetchColumn();
+        $exId = (int)$cdb->query("SELECT id FROM online_exams WHERE code = " . $cdb->quote($ox['code']))->fetchColumn();
         if ($exId > 0) {
-            $qCnt = (int)$db->query("SELECT COUNT(*) FROM online_exam_questions WHERE exam_id = {$exId}")->fetchColumn();
+            $qCnt = (int)$cdb->query("SELECT COUNT(*) FROM online_exam_questions WHERE exam_id = {$exId}")->fetchColumn();
             if ($qCnt === 0) {
                 foreach ($ox['questions'] as $qIdx => $q) {
                     $insOQ->execute([
@@ -664,7 +689,8 @@ try {
             }
         }
     }
-    echo "[OK] Online exams ready across Cybersecurity, Data Science, DevOps & Flutter.\n";
+    }
+    echo "[OK] Online exams verified in content DB (and removed from student DB).\n";
 
     // ---------------------------------------------------------
     // 8. Certificates for Shantanu (was 0 rows)

@@ -12,6 +12,7 @@ use App\Models\Attendance;
 use App\Models\ContentCatalog;
 use App\Models\Fee;
 use App\Models\Mark;
+use App\Models\OnlineExam;
 use App\Models\Student;
 
 class DashboardController
@@ -309,22 +310,27 @@ class DashboardController
 
         try {
             $stOe = $db->prepare(
-                "SELECT oe.title, s.code, a.score, a.total_marks, COALESCE(a.submitted_at, a.started_at) AS dt
-                 FROM online_exam_attempts a
-                 JOIN online_exams oe ON oe.id = a.exam_id
-                 JOIN subjects s ON s.id = oe.subject_id
-                 WHERE a.student_id = :sid AND a.status IN ('submitted', 'timed_out')
+                "SELECT exam_id, score, total_marks, COALESCE(submitted_at, started_at) AS dt
+                 FROM online_exam_attempts
+                 WHERE student_id = :sid AND status IN ('submitted', 'timed_out')
                  ORDER BY dt DESC LIMIT 3"
             );
             $stOe->execute(['sid' => $studentId]);
-            foreach ($stOe->fetchAll() as $r) {
-                $events[] = [
-                    'type'  => 'Online Exam',
-                    'title' => "{$r['title']} · {$r['code']}",
-                    'meta'  => "Score: {$r['score']} / {$r['total_marks']}",
-                    'ts'    => strtotime((string)$r['dt']) ?: time(),
-                    'badge' => '#dcfce7|#15803d',
-                ];
+            $oeRows = $stOe->fetchAll();
+            if (!empty($oeRows)) {
+                $examMap = OnlineExam::getMapByIds(array_column($oeRows, 'exam_id'));
+                foreach ($oeRows as $r) {
+                    $meta = $examMap[(int)$r['exam_id']] ?? [];
+                    $exTitle = (string)($meta['title'] ?? ('Online Exam #' . $r['exam_id']));
+                    $exCode = (string)($meta['course_code'] ?? '');
+                    $events[] = [
+                        'type'  => 'Online Exam',
+                        'title' => $exTitle . ($exCode !== '' ? " · {$exCode}" : ''),
+                        'meta'  => "Score: {$r['score']} / {$r['total_marks']}",
+                        'ts'    => strtotime((string)$r['dt']) ?: time(),
+                        'badge' => '#dcfce7|#15803d',
+                    ];
+                }
             }
         } catch (\Throwable $e) {}
 

@@ -284,38 +284,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   INDEX (last_activity)
 ) ENGINE=InnoDB;
 
--- ---------- ONLINE EXAMS & TIMED ASSESSMENTS ----------
-CREATE TABLE IF NOT EXISTS online_exams (
-  id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-  subject_id INT UNSIGNED NOT NULL,
-  code VARCHAR(40) NOT NULL UNIQUE,
-  title VARCHAR(200) NOT NULL,
-  description TEXT NULL,
-  duration_minutes SMALLINT UNSIGNED NOT NULL DEFAULT 30,
-  total_marks DECIMAL(6,2) NOT NULL DEFAULT 50.00,
-  passing_marks DECIMAL(6,2) NOT NULL DEFAULT 20.00,
-  negative_marking DECIMAL(4,2) NOT NULL DEFAULT 0.00,
-  max_attempts TINYINT UNSIGNED NOT NULL DEFAULT 1,
-  rules_json TEXT NULL,
-  starts_at DATETIME NULL,
-  ends_at DATETIME NULL,
-  status ENUM('draft','published','archived') NOT NULL DEFAULT 'published',
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS online_exam_questions (
-  id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
-  exam_id INT UNSIGNED NOT NULL,
-  question_order SMALLINT UNSIGNED NOT NULL DEFAULT 1,
-  question_text TEXT NOT NULL,
-  options_json TEXT NOT NULL,
-  correct_option VARCHAR(8) NOT NULL,
-  marks DECIMAL(5,2) NOT NULL DEFAULT 5.00,
-  explanation TEXT NULL,
-  FOREIGN KEY (exam_id) REFERENCES online_exams(id) ON DELETE CASCADE
-) ENGINE=InnoDB;
-
+-- ---------- ONLINE EXAM ATTEMPTS (Catalog & Questions live in content DB) ----------
 CREATE TABLE IF NOT EXISTS online_exam_attempts (
   id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   exam_id INT UNSIGNED NOT NULL,
@@ -330,7 +299,6 @@ CREATE TABLE IF NOT EXISTS online_exam_attempts (
   expires_at DATETIME NOT NULL,
   submitted_at DATETIME NULL,
   tab_switches SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-  FOREIGN KEY (exam_id) REFERENCES online_exams(id) ON DELETE CASCADE,
   FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
   INDEX (exam_id, student_id)
 ) ENGINE=InnoDB;
