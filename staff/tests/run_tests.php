@@ -15,8 +15,12 @@ use App\Core\Exceptions\HttpException;
 use App\Core\Session;
 use App\Core\Validator;
 use App\Core\View;
+use App\Repositories\Content\CareerRepository;
 use App\Repositories\Staff\PolicyRepository;
 use App\Repositories\Staff\StaffUserRepository;
+use App\Repositories\Student\CertificateRepository;
+use App\Repositories\Student\FeeRepository;
+use App\Repositories\Student\StudentRepository;
 use App\Services\AccessPolicyService;
 use App\Services\AttendanceService;
 use App\Services\ExamMarkService;
@@ -269,6 +273,43 @@ try {
         !str_contains($combined, 'is_super'),
         'Rendered login & workspace HTML contain zero role labels'
     );
+
+    // E. Cross-portal repositories: StudentRepository::findRaw, FeeRepository::reviewPayment, CertificateRepository, CareerRepository
+    assertTrue(Gate::allows('certificates.view') && Gate::allows('certificates.manage'), 'Super admin holds certificates permissions');
+    $firstStudentId = (int)$studentDb->query('SELECT id FROM students ORDER BY id ASC LIMIT 1')->fetchColumn();
+    if ($firstStudentId > 0) {
+        $rawStudent = (new StudentRepository())->findRaw($firstStudentId);
+        assertTrue($rawStudent !== null && (int)$rawStudent['id'] === $firstStudentId, 'StudentRepository::findRaw() fetches student record');
+
+        $certRepo = new CertificateRepository();
+        $certId = $certRepo->issue([
+            'student_id'  => $firstStudentId,
+            'title'       => 'Integration Certificate',
+            'description' => 'Automated staff test',
+            'category'    => 'course',
+            'issued_by'   => 'Test Runner',
+        ]);
+        assertTrue($certId > 0, 'CertificateRepository::issue() creates student certificate');
+        $certRepo->setStatus($certId, 'revoked');
+        $certStatus = (string)$studentDb->query("SELECT status FROM certificates WHERE id = {$certId}")->fetchColumn();
+        assertTrue($certStatus === 'revoked', 'CertificateRepository::setStatus() updates status to revoked');
+        $studentDb->prepare('DELETE FROM certificates WHERE id = :id')->execute(['id' => $certId]);
+
+        $feeRepo = new FeeRepository();
+        $tempFeeId = $feeRepo->create($firstStudentId, 'Test Verification Fee ' . $uniq, 100.00, date('Y-m-d', strtotime('+7 days')));
+        $studentDb->prepare(
+            "INSERT INTO fee_payments (fee_id, amount, method, txn_ref, status) VALUES (:fid, 100.00, 'UPI', :ref, 'pending_verification')"
+        )->execute(['fid' => $tempFeeId, 'ref' => 'TXN-' . $uniq]);
+        $tempPayId = (int)$studentDb->lastInsertId();
+        $rev = $feeRepo->reviewPayment($tempPayId, 'verified', 'Test Reviewer');
+        assertTrue(($rev['payment_status'] ?? '') === 'verified' && ($rev['fee_status'] ?? '') === 'paid', 'FeeRepository::reviewPayment() verifies payment and marks fee paid');
+        $studentDb->prepare('DELETE FROM fee_payments WHERE id = :id')->execute(['id' => $tempPayId]);
+        $studentDb->prepare('DELETE FROM fees WHERE id = :id')->execute(['id' => $tempFeeId]);
+    }
+
+    $careerRepo = new CareerRepository();
+    assertTrue(is_array($careerRepo->jobApplications()), 'CareerRepository::jobApplications() queries across student+content DBs');
+    assertTrue(is_array($careerRepo->projectApplications()), 'CareerRepository::projectApplications() queries across student+content DBs');
 } finally {
     // Clean up test staff rows (audit logs & sessions cascade or delete cleanly)
     if ($facultyId > 0) {

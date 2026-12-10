@@ -17,7 +17,12 @@ class NoticeController
         $userId = (int)Session::get('user_id');
         $student = Student::findByUserId($userId);
         if (!$student) {
-            $student = Student::findById(1);
+            $response->setStatusCode(403);
+            View::render('errors.403', [
+                'title'   => 'Profile Not Provisioned',
+                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
+            ]);
+            return;
         }
 
         $db = Database::getConnection();

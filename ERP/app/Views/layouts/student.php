@@ -599,7 +599,7 @@
                         </div>
                     <?php else: ?>
                         <h1 class="font-serif">
-                            Welcome back, <?= htmlspecialchars(explode(' ', (string)\App\Core\Session::get('user_name', 'Shantanu'))[0]) ?>!
+                            Welcome back, <?= htmlspecialchars(explode(' ', (string)\App\Core\Session::get('user_name', 'Student'))[0]) ?>!
                             <img src="/assets/img/wave-hand.png" alt="Wave" style="height: 82px; width: auto; object-fit: contain; vertical-align: middle; margin-left: 8px; display: inline-block;">
                         </h1>
                     <?php endif; ?>
@@ -621,9 +621,37 @@
                 </div>
             </header>
 
+            <!-- Portal Banner / Maintenance State from content.portal_settings -->
+            <?php
+                $ps = $portalSettings ?? [];
+                $pStatus = (string)($ps['portal_status'] ?? 'operational');
+                $pBanner = trim((string)($ps['banner_notice'] ?? ''));
+                $pSupport = trim((string)($ps['support_email'] ?? ''));
+            ?>
+            <?php if ($pBanner !== ''): ?>
+                <div style="margin: 0 0 16px 0; padding: 12px 18px; border-radius: 14px; background: #fefce8; border: 1px solid #fde68a; color: #854d0e; font-size: 0.84rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <span><?= htmlspecialchars($pBanner) ?></span>
+                    <?php if ($pSupport !== ''): ?>
+                        <span style="font-size: 0.78rem; color: #713f12;">Support: <a href="mailto:<?= htmlspecialchars($pSupport) ?>" style="color: inherit; font-weight: 700;"><?= htmlspecialchars($pSupport) ?></a></span>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
             <!-- Page Body -->
             <div class="canvas-content">
-                <?= $content ?>
+                <?php if ($pStatus === 'maintenance'): ?>
+                    <div style="background: #ffffff; border: 1px solid #fde68a; border-radius: 22px; padding: 48px 28px; text-align: center; max-width: 640px; margin: 40px auto;">
+                        <h2 style="margin: 0 0 10px 0; color: #92400e;">Scheduled Portal Maintenance</h2>
+                        <p style="color: #627467; font-size: 0.92rem; line-height: 1.6; margin: 0 0 14px 0;">
+                            The Student Portal is currently undergoing scheduled maintenance. Please check back shortly.
+                        </p>
+                        <?php if ($pSupport !== ''): ?>
+                            <p style="font-size: 0.84rem; color: #1c4b32; font-weight: 700; margin: 0;">Need urgent assistance? Contact <?= htmlspecialchars($pSupport) ?></p>
+                        <?php endif; ?>
+                    </div>
+                <?php else: ?>
+                    <?= $content ?>
+                <?php endif; ?>
             </div>
         </main>
 

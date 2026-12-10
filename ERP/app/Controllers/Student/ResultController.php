@@ -1,4 +1,5 @@
 <?php
+declare(strict_types=1);
 
 namespace App\Controllers\Student;
 
@@ -6,8 +7,8 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Core\View;
-use App\Models\Student;
 use App\Models\Mark;
+use App\Models\Student;
 
 class ResultController
 {
@@ -16,42 +17,44 @@ class ResultController
         $userId = (int)Session::get('user_id');
         $student = Student::findByUserId($userId);
         if (!$student) {
-            $student = Student::findById(1);
+            $response->setStatusCode(403);
+            View::render('errors.403', [
+                'title'   => 'Profile Not Provisioned',
+                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
+            ]);
+            return;
         }
 
-        $rawMarks = [];
-        if ($student) {
-            $rawMarks = Mark::getByStudent($student['id']);
-        }
+        $rawMarks = Mark::getByStudent((int)$student['id']);
 
-        // Process marks and assign grades, statuses, and formatted dates
         $processedMarks = [];
-        $totalObtained = 0;
-        $totalMax = 0;
+        $totalObtained = 0.0;
+        $totalMax = 0.0;
         $highest = null;
         $lowest = null;
         $dist = [
-            '90_100' => 0,
-            '80_90' => 0,
-            '70_80' => 0,
+            '90_100'   => 0,
+            '80_90'    => 0,
+            '70_80'    => 0,
             'under_70' => 0,
         ];
+
+        $byMonth = [];
+        $byExam = [];
 
         foreach ($rawMarks as $m) {
             $obtained = (float)$m['marks_obtained'];
             $max = (float)($m['max_marks'] ?: 100);
-            $pct = round(($obtained / $max) * 100, 1);
+            $pct = $max > 0 ? round(($obtained / $max) * 100, 1) : 0.0;
 
             $totalObtained += $obtained;
             $totalMax += $max;
 
-            // Department categorization
-            $code = $m['subject_code'] ?? '';
-            $dept = str_starts_with($code, 'CYB') ? 'Cyber Security' : 'Computer Science';
+            $code = (string)($m['subject_code'] ?? '');
+            $dept = (string)($m['department_name'] ?: ($student['department_name'] ?? 'Academic'));
 
-            // Grade & Status mapping
             if ($pct >= 90.0) {
-                $grade = ($pct >= 95.0) ? 'A+' : (($pct >= 92.0) ? 'A+' : 'A+');
+                $grade = 'A+';
                 $status = 'Excellent';
                 $dist['90_100']++;
             } elseif ($pct >= 80.0) {
@@ -68,106 +71,111 @@ class ResultController
                 $dist['under_70']++;
             }
 
-            // Clean subject display name (e.g. "Database Management" for short)
-            $subShort = str_replace([' Systems', ' & Penetration Testing', ' & Data Security', ' Essentials', ' & Digital Forensics'], '', $m['subject_name'] ?? '');
-
+            $subShort = (string)($m['subject_name'] ?? 'Assessment');
             if ($highest === null || $pct > $highest['score']) {
                 $highest = [
-                    'score' => $pct,
-                    'subject' => $subShort,
+                    'score'        => $pct,
+                    'subject'      => $subShort,
                     'full_subject' => $m['subject_name'],
-                    'code' => $code,
+                    'code'         => $code,
                 ];
             }
-
             if ($lowest === null || $pct < $lowest['score']) {
                 $lowest = [
-                    'score' => $pct,
-                    'subject' => $subShort,
+                    'score'        => $pct,
+                    'subject'      => $subShort,
                     'full_subject' => $m['subject_name'],
-                    'code' => $code,
+                    'code'         => $code,
                 ];
             }
 
-            $dateTs = !empty($m['exam_date']) ? strtotime($m['exam_date']) : time();
-            $formattedDate = date('M d, Y', $dateTs);
+            $rawDate = (string)($m['exam_date'] ?? '');
+            $dateTs = $rawDate !== '' ? strtotime($rawDate) : false;
+            $formattedDate = $dateTs ? date('M d, Y', $dateTs) : 'Recent';
+
+            if ($dateTs) {
+                $ym = date('Y-m', $dateTs);
+                $byMonth[$ym]['label'] = date('M y', $dateTs);
+                $byMonth[$ym]['scores'][] = $pct;
+            }
+
+            $examKey = ($rawDate !== '' ? $rawDate : '0000-00-00') . '|' . (string)($m['exam_name'] ?? 'Exam');
+            $byExam[$examKey]['label'] = (string)($m['exam_name'] ?? 'Exam');
+            $byExam[$examKey]['scores'][] = $pct;
 
             $processedMarks[] = [
-                'id' => $m['id'],
-                'date' => $formattedDate,
-                'raw_date' => $m['exam_date'] ?? '',
-                'exam_name' => ($m['subject_name'] ?? 'Assessment') . ' (' . $code . ')',
-                'clean_name' => $m['subject_name'] ?? 'Class Assessment',
-                'subject' => $dept,
-                'subject_code' => $code,
-                'score' => $pct,
-                'obtained' => $obtained,
-                'max' => $max,
-                'grade' => $grade,
-                'status' => $status,
-                'assessment_type' => $m['exam_name'] ?? 'Comprehensive Examination',
+                'id'              => $m['id'],
+                'date'            => $formattedDate,
+                'raw_date'        => $rawDate,
+                'exam_name'       => ($m['subject_name'] ?? 'Assessment') . ($code !== '' ? " ({$code})" : ''),
+                'clean_name'      => $m['subject_name'] ?? 'Class Assessment',
+                'subject'         => $dept,
+                'subject_code'    => $code,
+                'score'           => $pct,
+                'obtained'        => $obtained,
+                'max'             => $max,
+                'grade'           => $grade,
+                'status'          => $status,
+                'assessment_type' => $m['exam_name'] ?? 'Assessment',
             ];
         }
 
         $totalExams = count($processedMarks);
-        $overallPercentage = $totalMax > 0 ? round(($totalObtained / $totalMax) * 100, 1) : 87.5;
+        $overallPercentage = $totalMax > 0 ? round(($totalObtained / $totalMax) * 100, 1) : 0.0;
 
-        // Fallbacks matching mockup if empty
         if ($highest === null) {
-            $highest = ['score' => 98.0, 'subject' => 'Database Management'];
+            $highest = ['score' => 0.0, 'subject' => 'No exams graded yet'];
         }
         if ($lowest === null) {
-            $lowest = ['score' => 72.0, 'subject' => 'Ethical Hacking'];
+            $lowest = ['score' => 0.0, 'subject' => 'No exams graded yet'];
         }
 
-        // Performance Trend data points (matching mockup spline: Nov: 76.0%, Dec: 80.5%, Jan: 85.0%, Feb: 82.0%, Mar: 88.0%, Apr: 87.5%)
+        // Build real time-series points from DB
+        ksort($byMonth);
+        $monthSeries = [];
+        foreach ($byMonth as $entry) {
+            $monthSeries[] = [
+                'month' => $entry['label'],
+                'score' => round(array_sum($entry['scores']) / count($entry['scores']), 1),
+            ];
+        }
+
+        ksort($byExam);
+        $examSeries = [];
+        foreach ($byExam as $entry) {
+            $examSeries[] = [
+                'month' => mb_strimwidth($entry['label'], 0, 12, '…'),
+                'score' => round(array_sum($entry['scores']) / count($entry['scores']), 1),
+            ];
+        }
+
         $trendMonths = [
-            '6m' => [
-                ['month' => 'Nov', 'score' => 76.0],
-                ['month' => 'Dec', 'score' => 80.5],
-                ['month' => 'Jan', 'score' => 85.0],
-                ['month' => 'Feb', 'score' => 82.0],
-                ['month' => 'Mar', 'score' => 88.0],
-                ['month' => 'Apr', 'score' => 87.5],
-            ],
-            '1y' => [
-                ['month' => 'May', 'score' => 74.0],
-                ['month' => 'Jun', 'score' => 75.5],
-                ['month' => 'Jul', 'score' => 78.0],
-                ['month' => 'Aug', 'score' => 82.0],
-                ['month' => 'Sep', 'score' => 84.5],
-                ['month' => 'Oct', 'score' => 83.0],
-                ['month' => 'Nov', 'score' => 76.0],
-                ['month' => 'Dec', 'score' => 80.5],
-                ['month' => 'Jan', 'score' => 85.0],
-                ['month' => 'Feb', 'score' => 82.0],
-                ['month' => 'Mar', 'score' => 88.0],
-                ['month' => 'Apr', 'score' => 87.5],
-            ],
-            'all' => [
-                ['month' => 'Term 1', 'score' => 75.0],
-                ['month' => 'Term 2', 'score' => 79.5],
-                ['month' => 'Term 3', 'score' => 83.0],
-                ['month' => 'Term 4', 'score' => 85.5],
-                ['month' => 'Term 5', 'score' => 88.0],
-                ['month' => 'Term 6', 'score' => 87.5],
-            ],
+            '6m'  => array_slice($monthSeries ?: $examSeries, -6),
+            '1y'  => array_slice($monthSeries ?: $examSeries, -12),
+            'all' => $examSeries ?: $monthSeries,
         ];
 
+        $termDelta = null;
+        if (count($examSeries) >= 2) {
+            $n = count($examSeries);
+            $termDelta = round($examSeries[$n - 1]['score'] - $examSeries[$n - 2]['score'], 1);
+        }
+
         View::render('student.results', [
-            'title' => 'Exam Grades - Kalavanta Edutech',
-            'headerTitle' => 'Exam Grades',
-            'headerSubtitle' => 'Track your performance across all assessments',
-            'headerIcon' => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" /></svg>',
+            'title'             => 'Exam Grades - Kalavanta Edutech',
+            'headerTitle'       => 'Exam Grades',
+            'headerSubtitle'    => 'Track your performance across all assessments',
+            'headerIcon'        => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" /></svg>',
             'searchPlaceholder' => 'Search exams...',
-            'student' => $student,
-            'marks' => $processedMarks,
-            'totalExams' => $totalExams,
+            'student'           => $student,
+            'marks'             => $processedMarks,
+            'totalExams'        => $totalExams,
             'overallPercentage' => $overallPercentage,
-            'highestScore' => $highest,
-            'lowestScore' => $lowest,
-            'distribution' => $dist,
-            'trendMonths' => $trendMonths,
+            'highestScore'      => $highest,
+            'lowestScore'       => $lowest,
+            'distribution'      => $dist,
+            'trendMonths'       => $trendMonths,
+            'termDelta'         => $termDelta,
         ], 'student');
     }
 }

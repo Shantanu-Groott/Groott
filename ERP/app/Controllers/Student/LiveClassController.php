@@ -1,13 +1,14 @@
 <?php
+declare(strict_types=1);
 
 namespace App\Controllers\Student;
 
+use App\Core\Database;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Core\View;
 use App\Models\Student;
-use App\Core\Database;
 
 class LiveClassController
 {
@@ -15,46 +16,68 @@ class LiveClassController
     {
         $userId = (int)Session::get('user_id');
         $student = Student::findByUserId($userId);
+        if (!$student) {
+            $response->setStatusCode(403);
+            View::render('errors.403', [
+                'title'   => 'Profile Not Provisioned',
+                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
+            ]);
+            return;
+        }
 
+        $studentId = (int)$student['id'];
+        $classId = (int)$student['class_id'];
         $db = Database::getConnection();
 
-        // Active / Live Session
-        $stmtLive = $db->query("
-            SELECT lc.*, s.name as subject_name, s.code as subject_code
+        $subStmt = $db->prepare("SELECT subject_id FROM student_enrollments WHERE student_id = :sid AND status != 'dropped'");
+        $subStmt->execute(['sid' => $studentId]);
+        $enrolledSubIds = array_map('intval', $subStmt->fetchAll(\PDO::FETCH_COLUMN));
+
+        $subFilterSql = $enrolledSubIds
+            ? '(lc.subject_id IS NULL OR lc.subject_id IN (' . implode(',', $enrolledSubIds) . '))'
+            : 'lc.subject_id IS NULL';
+        $scopeSql = "(lc.class_id IS NULL OR lc.class_id = :cid) AND {$subFilterSql}";
+
+        $stmtLive = $db->prepare("
+            SELECT lc.*, s.name AS subject_name, s.code AS subject_code, c.name AS class_name
             FROM live_classes lc
             LEFT JOIN subjects s ON lc.subject_id = s.id
-            WHERE lc.status = 'live'
+            LEFT JOIN classes c ON lc.class_id = c.id
+            WHERE lc.status = 'live' AND {$scopeSql}
             ORDER BY lc.scheduled_at DESC
             LIMIT 1
         ");
+        $stmtLive->execute(['cid' => $classId]);
         $activeSession = $stmtLive->fetch();
 
-        // Upcoming Sessions
-        $stmtUpcoming = $db->query("
-            SELECT lc.*, s.name as subject_name, s.code as subject_code
+        $stmtUpcoming = $db->prepare("
+            SELECT lc.*, s.name AS subject_name, s.code AS subject_code, c.name AS class_name
             FROM live_classes lc
             LEFT JOIN subjects s ON lc.subject_id = s.id
-            WHERE lc.status = 'scheduled'
+            LEFT JOIN classes c ON lc.class_id = c.id
+            WHERE lc.status = 'scheduled' AND {$scopeSql}
             ORDER BY lc.scheduled_at ASC
         ");
+        $stmtUpcoming->execute(['cid' => $classId]);
         $upcomingSessions = $stmtUpcoming->fetchAll();
 
-        // Completed / Past Sessions
-        $stmtPast = $db->query("
-            SELECT lc.*, s.name as subject_name, s.code as subject_code
+        $stmtPast = $db->prepare("
+            SELECT lc.*, s.name AS subject_name, s.code AS subject_code, c.name AS class_name
             FROM live_classes lc
             LEFT JOIN subjects s ON lc.subject_id = s.id
-            WHERE lc.status = 'completed'
+            LEFT JOIN classes c ON lc.class_id = c.id
+            WHERE lc.status = 'completed' AND {$scopeSql}
             ORDER BY lc.scheduled_at DESC
         ");
+        $stmtPast->execute(['cid' => $classId]);
         $pastSessions = $stmtPast->fetchAll();
 
         View::render('student.live_class', [
-            'title' => 'Live Class Dashboard & Join Portal',
-            'student' => $student,
-            'activeSession' => $activeSession,
+            'title'            => 'Live Class Dashboard & Join Portal',
+            'student'          => $student,
+            'activeSession'    => $activeSession,
             'upcomingSessions' => $upcomingSessions,
-            'pastSessions' => $pastSessions,
+            'pastSessions'     => $pastSessions,
         ], 'student');
     }
 }

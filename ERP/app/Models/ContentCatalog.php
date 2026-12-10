@@ -1,4 +1,5 @@
 <?php
+declare(strict_types=1);
 
 namespace App\Models;
 
@@ -6,14 +7,15 @@ use App\Core\Database;
 use PDO;
 
 /**
- * Reads shared CMS/syllabus/career/notices content from the `content` database (`groott_o1_content`).
- * Gracefully returns empty results if the content DB connection is unavailable (e.g. remote credentials pending).
+ * Reads shared CMS/syllabus/career/notices/settings content from the `content` database (`groott_o1_content`).
  */
 class ContentCatalog
 {
+    private static ?array $settingsCache = null;
+
     /**
      * Fetch published curricula along with modules, lessons, and assignments from `groott_o1_content`.
-     * @return array<string, array> Keyed by curriculum code (e.g. 'CYB-401')
+     * @return array<string, array> Keyed by uppercase curriculum code (e.g. 'CYB-401')
      */
     public static function getCurriculaByCode(): array
     {
@@ -51,20 +53,17 @@ class ContentCatalog
                 ORDER BY due_date ASC, id ASC
             ")->fetchAll();
 
-            // Index lessons by module_id
             $lessonsByMod = [];
             foreach ($lessonsRaw as $l) {
                 $lessonsByMod[$l['module_id']][] = $l;
             }
 
-            // Index modules by curriculum_id
             $modsByCur = [];
             foreach ($modulesRaw as $m) {
                 $m['lessons'] = $lessonsByMod[$m['id']] ?? [];
                 $modsByCur[$m['curriculum_id']][] = $m;
             }
 
-            // Index assignments by course_id (curriculum id)
             $assignByCur = [];
             foreach ($assignmentsRaw as $a) {
                 $assignByCur[$a['course_id']][] = $a;
@@ -87,44 +86,54 @@ class ContentCatalog
     }
 
     /**
-     * Ensure published CMS curricula exist in student DB `subjects` so relational enrollments work cleanly.
+     * Keep student.subjects aligned with published content.curricula metadata (without auto-enrolling).
      */
-    public static function syncCurriculaToSubjects(PDO $studentDb, array $curriculaByCode, int $autoEnrollStudentId = 0): void
+    public static function syncCurriculaToSubjects(PDO $studentDb, array $curriculaByCode): void
     {
         if (empty($curriculaByCode)) {
             return;
         }
 
         try {
-            $deptId = (int)($studentDb->query("SELECT id FROM departments ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 1);
+            $deptId = (int)($studentDb->query('SELECT id FROM departments ORDER BY id ASC LIMIT 1')->fetchColumn() ?: 1);
 
-            $checkSub = $studentDb->prepare("SELECT id FROM subjects WHERE code = :code LIMIT 1");
-            $insertSub = $studentDb->prepare("
-                INSERT INTO subjects (department_id, code, name, credits, instructor_name, instructor_title)
-                VALUES (:dept, :code, :name, 6, :inst, :title)
-            ");
-            $enrollStmt = $studentDb->prepare("
-                INSERT IGNORE INTO student_enrollments (student_id, subject_id, status, progress_pct)
-                VALUES (:sid, :subid, 'enrolled', 0)
-            ");
+            $checkSub = $studentDb->prepare('SELECT id, name, instructor_name, instructor_title FROM subjects WHERE code = :code LIMIT 1');
+            $insertSub = $studentDb->prepare(
+                'INSERT INTO subjects (department_id, code, name, credits, instructor_name, instructor_title)
+                 VALUES (:dept, :code, :name, 6, :inst, :title)'
+            );
+            $updateSub = $studentDb->prepare(
+                'UPDATE subjects SET name = :name, instructor_name = :inst, instructor_title = :title WHERE id = :id'
+            );
 
             foreach ($curriculaByCode as $code => $cur) {
-                $checkSub->execute(['code' => $code]);
-                $existingSubId = $checkSub->fetchColumn();
+                $safeCode = mb_substr($code, 0, 64);
+                $title = mb_substr((string)$cur['title'], 0, 150);
+                $inst = mb_substr((string)($cur['instructor_name'] ?: 'Faculty Lead'), 0, 120);
+                $instTitle = mb_substr((string)($cur['instructor_title'] ?: 'Lead Instructor'), 0, 80);
 
-                if (!$existingSubId) {
+                $checkSub->execute(['code' => $safeCode]);
+                $existing = $checkSub->fetch();
+
+                if (!$existing) {
                     $insertSub->execute([
-                        'dept' => $deptId,
-                        'code' => mb_substr($code, 0, 20),
-                        'name' => mb_substr((string)$cur['title'], 0, 150),
-                        'inst' => mb_substr((string)($cur['instructor_name'] ?: 'Faculty Lead'), 0, 120),
-                        'title' => mb_substr((string)($cur['instructor_title'] ?: 'Lead Instructor'), 0, 80),
+                        'dept'  => $deptId,
+                        'code'  => $safeCode,
+                        'name'  => $title,
+                        'inst'  => $inst,
+                        'title' => $instTitle,
                     ]);
-                    $newSubId = (int)$studentDb->lastInsertId();
-
-                    if ($autoEnrollStudentId > 0 && $newSubId > 0) {
-                        $enrollStmt->execute(['sid' => $autoEnrollStudentId, 'subid' => $newSubId]);
-                    }
+                } elseif (
+                    $existing['name'] !== $title ||
+                    $existing['instructor_name'] !== $inst ||
+                    $existing['instructor_title'] !== $instTitle
+                ) {
+                    $updateSub->execute([
+                        'name'  => $title,
+                        'inst'  => $inst,
+                        'title' => $instTitle,
+                        'id'    => (int)$existing['id'],
+                    ]);
                 }
             }
         } catch (\Throwable $e) {
@@ -132,9 +141,6 @@ class ContentCatalog
         }
     }
 
-    /**
-     * Fetch portal notices from `groott_o1_content.portal_notices`.
-     */
     public static function getPortalNotices(): array
     {
         $cdb = Database::getContentConnection();
@@ -143,17 +149,17 @@ class ContentCatalog
         }
 
         try {
-            $rows = $cdb->query("SELECT * FROM portal_notices ORDER BY created_at DESC")->fetchAll();
-            return array_map(function ($r) {
+            $rows = $cdb->query('SELECT * FROM portal_notices ORDER BY created_at DESC')->fetchAll();
+            return array_map(static function (array $r): array {
                 return [
-                    'id' => 'cms-' . $r['id'],
-                    'title' => $r['title'],
-                    'body' => $r['content'] ?? '',
+                    'id'                => 'cms-' . $r['id'],
+                    'title'             => $r['title'],
+                    'body'              => $r['content'] ?? '',
                     'category_override' => $r['category'] ?? null,
-                    'is_urgent_override' => !empty($r['is_urgent']),
-                    'author_name' => $r['published_by'] ?: 'Administration',
-                    'created_at' => $r['created_at'],
-                    'source' => 'content_db',
+                    'is_urgent_override'=> !empty($r['is_urgent']),
+                    'author_name'       => $r['published_by'] ?: 'Administration',
+                    'created_at'        => $r['created_at'],
+                    'source'            => 'content_db',
                 ];
             }, $rows);
         } catch (\Throwable $e) {
@@ -162,115 +168,112 @@ class ContentCatalog
         }
     }
 
-    /**
-     * Fetch published career openings from `groott_o1_content.career_openings`
-     * and sync new entries into `job_openings` if present.
-     */
-    public static function syncCareerOpenings(PDO $studentDb): void
+    public static function getCareerOpenings(string $search = ''): array
     {
         $cdb = Database::getContentConnection();
         if (!$cdb) {
-            return;
+            return [];
         }
 
         try {
-            $rows = $cdb->query("SELECT * FROM career_openings WHERE status = 'active' ORDER BY id DESC")->fetchAll();
-            if (empty($rows)) {
-                return;
+            $sql = "SELECT * FROM career_openings WHERE status IN ('active', 'open')";
+            $params = [];
+            if ($search !== '') {
+                $sql .= ' AND (company_name LIKE :s1 OR title LIKE :s2 OR skills LIKE :s3 OR description LIKE :s4)';
+                $like = '%' . $search . '%';
+                $params = ['s1' => $like, 's2' => $like, 's3' => $like, 's4' => $like];
             }
+            $sql .= ' ORDER BY created_at DESC, id DESC';
 
-            $chk = $studentDb->prepare("SELECT id FROM job_openings WHERE title = :t AND company_name = :c LIMIT 1");
-            $ins = $studentDb->prepare("
-                INSERT INTO job_openings (company_name, title, employment_type, location, course_codes, deadline, skills, description, application_email, status)
-                VALUES (:co, :ti, :et, :loc, :cc, :dl, :sk, :desc, :em, 'active')
-            ");
-
-            foreach ($rows as $r) {
-                $chk->execute(['t' => $r['title'], 'c' => $r['company_name']]);
-                if (!$chk->fetch()) {
-                    $ins->execute([
-                        'co' => mb_substr((string)$r['company_name'], 0, 120),
-                        'ti' => mb_substr((string)$r['title'], 0, 150),
-                        'et' => mb_substr((string)($r['employment_type'] ?: 'Full Time'), 0, 60),
-                        'loc' => mb_substr((string)($r['location'] ?: 'Remote'), 0, 120),
-                        'cc' => $r['course_codes'] ?? 'ALL',
-                        'dl' => mb_substr((string)($r['deadline'] ?: 'Open'), 0, 60),
-                        'sk' => (string)($r['skills'] ?? ''),
-                        'desc' => (string)($r['description'] ?? ''),
-                        'em' => mb_substr((string)($r['application_email'] ?: 'careers@kalavanta.edu'), 0, 120),
-                    ]);
-                }
-            }
+            $stmt = $cdb->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchAll();
         } catch (\Throwable $e) {
-            error_log('ContentCatalog::syncCareerOpenings error: ' . $e->getMessage());
+            error_log('ContentCatalog::getCareerOpenings error: ' . $e->getMessage());
+            return [];
         }
     }
 
-    /**
-     * Fetch published company projects from `groott_o1_content.company_projects`
-     * and sync new entries into `student_projects` if present.
-     */
-    public static function syncCompanyProjects(PDO $studentDb): void
+    public static function findCareerOpening(int $id): ?array
+    {
+        $cdb = Database::getContentConnection();
+        if (!$cdb || $id <= 0) {
+            return null;
+        }
+        try {
+            $stmt = $cdb->prepare('SELECT * FROM career_openings WHERE id = :id LIMIT 1');
+            $stmt->execute(['id' => $id]);
+            $row = $stmt->fetch();
+            return $row ?: null;
+        } catch (\Throwable $e) {
+            error_log('ContentCatalog::findCareerOpening error: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    public static function getCompanyProjects(string $search = ''): array
     {
         $cdb = Database::getContentConnection();
         if (!$cdb) {
-            return;
+            return [];
         }
 
         try {
-            $rows = $cdb->query("SELECT * FROM company_projects ORDER BY id DESC")->fetchAll();
-            if (empty($rows)) {
-                return;
+            $sql = 'SELECT * FROM company_projects WHERE 1=1';
+            $params = [];
+            if ($search !== '') {
+                $sql .= ' AND (company_name LIKE :s1 OR title LIKE :s2 OR skills LIKE :s3 OR description LIKE :s4)';
+                $like = '%' . $search . '%';
+                $params = ['s1' => $like, 's2' => $like, 's3' => $like, 's4' => $like];
             }
+            $sql .= " ORDER BY CASE status WHEN 'open' THEN 1 WHEN 'in_progress' THEN 2 WHEN 'active' THEN 2 ELSE 3 END ASC, id DESC";
 
-            $chk = $studentDb->prepare("SELECT id FROM student_projects WHERE title = :t AND company_name = :c LIMIT 1");
-            $ins = $studentDb->prepare("
-                INSERT INTO student_projects (company_name, title, project_type, location, course_codes, engagement, skills, description, contact_email, status)
-                VALUES (:co, :ti, :pt, :loc, :cc, :eng, :sk, :desc, :em, :st)
-            ");
-
-            foreach ($rows as $r) {
-                $chk->execute(['t' => $r['title'], 'c' => $r['company_name']]);
-                if (!$chk->fetch()) {
-                    $st = in_array($r['status'] ?? '', ['open', 'in_progress', 'completed'], true) ? $r['status'] : 'open';
-                    $ins->execute([
-                        'co' => mb_substr((string)$r['company_name'], 0, 120),
-                        'ti' => mb_substr((string)$r['title'], 0, 150),
-                        'pt' => mb_substr((string)($r['project_type'] ?: 'Industry Practical Lab'), 0, 80),
-                        'loc' => mb_substr((string)($r['location'] ?: 'Remote'), 0, 120),
-                        'cc' => $r['course_codes'] ?? 'ALL',
-                        'eng' => mb_substr((string)($r['engagement'] ?: '8 Weeks'), 0, 60),
-                        'sk' => (string)($r['skills'] ?? ''),
-                        'desc' => (string)($r['description'] ?? ''),
-                        'em' => mb_substr((string)($r['contact_email'] ?: 'projects@kalavanta.edu'), 0, 120),
-                        'st' => $st,
-                    ]);
-                }
-            }
+            $stmt = $cdb->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchAll();
         } catch (\Throwable $e) {
-            error_log('ContentCatalog::syncCompanyProjects error: ' . $e->getMessage());
+            error_log('ContentCatalog::getCompanyProjects error: ' . $e->getMessage());
+            return [];
         }
     }
 
-    /**
-     * Fetch key-value settings from `groott_o1_content.portal_settings`.
-     */
+    public static function findCompanyProject(int $id): ?array
+    {
+        $cdb = Database::getContentConnection();
+        if (!$cdb || $id <= 0) {
+            return null;
+        }
+        try {
+            $stmt = $cdb->prepare('SELECT * FROM company_projects WHERE id = :id LIMIT 1');
+            $stmt->execute(['id' => $id]);
+            $row = $stmt->fetch();
+            return $row ?: null;
+        } catch (\Throwable $e) {
+            error_log('ContentCatalog::findCompanyProject error: ' . $e->getMessage());
+            return null;
+        }
+    }
+
     public static function getSettings(): array
     {
+        if (self::$settingsCache !== null) {
+            return self::$settingsCache;
+        }
+
         $cdb = Database::getContentConnection();
         if (!$cdb) {
-            return [];
+            return self::$settingsCache = [];
         }
 
         try {
-            $rows = $cdb->query("SELECT setting_key, setting_value FROM portal_settings")->fetchAll();
+            $rows = $cdb->query('SELECT setting_key, setting_value FROM portal_settings')->fetchAll();
             $out = [];
             foreach ($rows as $r) {
-                $out[$r['setting_key']] = $r['setting_value'];
+                $out[(string)$r['setting_key']] = (string)$r['setting_value'];
             }
-            return $out;
+            return self::$settingsCache = $out;
         } catch (\Throwable $e) {
-            return [];
+            return self::$settingsCache = [];
         }
     }
 }

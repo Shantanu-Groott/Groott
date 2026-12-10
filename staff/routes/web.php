@@ -8,6 +8,7 @@ use App\Controllers\AttendanceController;
 use App\Controllers\AuditController;
 use App\Controllers\AuthController;
 use App\Controllers\CareerController;
+use App\Controllers\CertificateController;
 use App\Controllers\CurriculumController;
 use App\Controllers\DashboardController;
 use App\Controllers\ExamController;
@@ -105,7 +106,12 @@ $router->post('/attendance', [AttendanceController::class, 'store'], $post('atte
 $router->get('/exams', [ExamController::class, 'index'], $getAny(['exams.view', 'marks.view']));
 $router->get('/marks', [ExamController::class, 'index'], $get('marks.view'));
 $router->post('/exams', [ExamController::class, 'storeExam'], $post('exams.create'));
-$router->post('/exams/marks', [ExamController::class, 'storeMark'], $post('marks.view'));
+$router->post('/exams/marks', [ExamController::class, 'storeMark'], [
+    Auth::class,
+    MustChangePassword::class,
+    CsrfMiddleware::class,
+    Can::requireAny(['marks.enter', 'marks.override'], false),
+]);
 
 // Assignments & submission grading
 $router->get('/assignments', [AssignmentController::class, 'index'], $get('assignments.view'));
@@ -122,15 +128,23 @@ $router->post('/notices/{id}/delete', [NoticeController::class, 'delete'], $post
 $router->get('/openings', [CareerController::class, 'openings'], $get('career.view'));
 $router->post('/openings', [CareerController::class, 'storeOpening'], $post('career.manage'));
 $router->post('/openings/{id}/delete', [CareerController::class, 'deleteOpening'], $post('career.manage'));
+$router->post('/openings/applications/{id}/status', [CareerController::class, 'updateOpeningApplication'], $post('career.manage'));
 
 $router->get('/projects', [CareerController::class, 'projects'], $get('career.view'));
 $router->post('/projects', [CareerController::class, 'storeProject'], $post('career.manage'));
 $router->post('/projects/{id}/delete', [CareerController::class, 'deleteProject'], $post('career.manage'));
+$router->post('/projects/applications/{id}/status', [CareerController::class, 'updateProjectApplication'], $post('career.manage'));
 
 // Fees
 $router->get('/fees', [FeeController::class, 'index'], $get('fees.view'));
 $router->post('/fees', [FeeController::class, 'store'], $post('fees.manage'));
+$router->post('/fees/payments/{id}/review', [FeeController::class, 'reviewPayment'], $post('fees.manage'));
 $router->post('/fees/{id}/delete', [FeeController::class, 'delete'], $post('fees.manage'));
+
+// Certificates
+$router->get('/certificates', [CertificateController::class, 'index'], $get('certificates.view'));
+$router->post('/certificates', [CertificateController::class, 'store'], $post('certificates.manage'));
+$router->post('/certificates/{id}/status', [CertificateController::class, 'toggleStatus'], $post('certificates.manage'));
 
 // Reports & formula-safe CSV exports
 $router->get('/reports', [ReportController::class, 'index'], $getAny(['reports.attendance', 'reports.academic']));

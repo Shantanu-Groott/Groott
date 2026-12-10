@@ -70,39 +70,40 @@
                     <?php endif; ?>
 
                     <!-- Action: Launch Engine Button -->
+                    <?php $safeMeetingUrl = \App\Core\Validator::safeHttpUrl($activeSession['meeting_url'] ?? '') ?: '#'; ?>
                     <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
-                        <a href="<?= htmlspecialchars($activeSession['meeting_url']) ?>" target="_blank" rel="noopener noreferrer" style="background: #ffffff; color: #1b4332; padding: 13px 28px; border-radius: 12px; font-weight: 800; font-size: 0.95rem; text-decoration: none; display: inline-flex; align-items: center; gap: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.25); transition: transform 0.15s, background 0.15s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.background='#f0fdf4';" onmouseout="this.style.transform='none'; this.style.background='#ffffff';">
-                            <span>🚀 Join Live Class (Launch Engine)</span>
+                        <a href="<?= htmlspecialchars($safeMeetingUrl) ?>" target="_blank" rel="noopener noreferrer" style="background: #ffffff; color: #1b4332; padding: 13px 28px; border-radius: 12px; font-weight: 800; font-size: 0.95rem; text-decoration: none; display: inline-flex; align-items: center; gap: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.25); transition: transform 0.15s, background 0.15s;" onmouseover="this.style.transform='translateY(-2px)'; this.style.background='#f0fdf4';" onmouseout="this.style.transform='none'; this.style.background='#ffffff';">
+                            <span>Join Live Class</span>
                             <span style="font-size: 1.1rem;">&rarr;</span>
                         </a>
 
-                        <button type="button" onclick="navigator.clipboard.writeText('<?= htmlspecialchars($activeSession['meeting_url']) ?>'); alert('Direct meeting engine link copied to clipboard!');" style="background: rgba(255,255,255,0.12); color: #ffffff; border: 1px solid rgba(255,255,255,0.25); padding: 12px 18px; border-radius: 12px; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: background 0.15s;">
-                            📋 Copy Link
+                        <button type="button" data-url="<?= htmlspecialchars($safeMeetingUrl) ?>" onclick="navigator.clipboard.writeText(this.dataset.url); alert('Meeting link copied to clipboard!');" style="background: rgba(255,255,255,0.12); color: #ffffff; border: 1px solid rgba(255,255,255,0.25); padding: 12px 18px; border-radius: 12px; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: background 0.15s;">
+                            Copy Link
                         </button>
                     </div>
                 </div>
 
-                <!-- Right Quick Spec Box -->
+                <!-- Right Session Details Box (100% DB-backed) -->
                 <div style="background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 16px; padding: 20px; min-width: 240px;">
                     <div style="font-size: 0.72rem; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #95d5b2; margin-bottom: 12px;">
-                        Engine Telemetry
+                        Session Details
                     </div>
                     <div style="display: flex; flex-direction: column; gap: 10px; font-size: 0.78rem;">
-                        <div style="display: flex; justify-content: space-between;">
-                            <span style="color: #d8f3dc;">Cluster Node:</span>
-                            <strong style="color: #ffffff; font-family: monospace;">Hostinger-AP-01</strong>
+                        <div style="display: flex; justify-content: space-between; gap: 12px;">
+                            <span style="color: #d8f3dc;">Subject:</span>
+                            <strong style="color: #ffffff; font-family: monospace;"><?= htmlspecialchars($activeSession['subject_code'] ?? 'GENERAL') ?></strong>
                         </div>
-                        <div style="display: flex; justify-content: space-between;">
-                            <span style="color: #d8f3dc;">Latency:</span>
-                            <strong style="color: #4ade80; font-family: monospace;">~34 ms</strong>
+                        <div style="display: flex; justify-content: space-between; gap: 12px;">
+                            <span style="color: #d8f3dc;">Batch:</span>
+                            <strong style="color: #ffffff;"><?= htmlspecialchars($activeSession['class_name'] ?? 'All Batches') ?></strong>
                         </div>
-                        <div style="display: flex; justify-content: space-between;">
-                            <span style="color: #d8f3dc;">Audio Codec:</span>
-                            <strong style="color: #ffffff; font-family: monospace;">Opus 48kHz</strong>
+                        <div style="display: flex; justify-content: space-between; gap: 12px;">
+                            <span style="color: #d8f3dc;">Scheduled:</span>
+                            <strong style="color: #4ade80; font-family: monospace;"><?= htmlspecialchars(date('M d, h:i A', strtotime((string)$activeSession['scheduled_at']))) ?></strong>
                         </div>
-                        <div style="display: flex; justify-content: space-between;">
-                            <span style="color: #d8f3dc;">Video Resolution:</span>
-                            <strong style="color: #ffffff; font-family: monospace;">1080p60 WebRTC</strong>
+                        <div style="display: flex; justify-content: space-between; gap: 12px;">
+                            <span style="color: #d8f3dc;">Room:</span>
+                            <strong style="color: #ffffff; font-family: monospace;"><?= htmlspecialchars($activeSession['room_code'] ?? 'LIVE') ?></strong>
                         </div>
                     </div>
                 </div>
@@ -159,10 +160,13 @@
                             </p>
 
                             <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #f0f4f1; padding-top: 10px; font-size: 0.75rem; color: #7a8d80;">
-                                <span>📅 <?= date('M d, Y · h:i A', strtotime($session['scheduled_at'])) ?> (<?= (int)$session['duration_minutes'] ?>m)</span>
-                                <a href="<?= htmlspecialchars($session['meeting_url']) ?>" target="_blank" rel="noopener noreferrer" style="color: #2d6a4f; font-weight: 700; text-decoration: none;">
-                                    Engine Link ↗
-                                </a>
+                                <span><?= date('M d, Y · h:i A', strtotime($session['scheduled_at'])) ?> (<?= (int)$session['duration_minutes'] ?>m)</span>
+                                <?php $uUrl = \App\Core\Validator::safeHttpUrl($session['meeting_url'] ?? '') ?: null; ?>
+                                <?php if ($uUrl): ?>
+                                    <a href="<?= htmlspecialchars($uUrl) ?>" target="_blank" rel="noopener noreferrer" style="color: #2d6a4f; font-weight: 700; text-decoration: none;">
+                                        Join Link ↗
+                                    </a>
+                                <?php endif; ?>
                             </div>
                         </div>
                     <?php endforeach; ?>
@@ -204,9 +208,12 @@
 
                             <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #f0f4f1; padding-top: 10px; font-size: 0.75rem; color: #7a8d80;">
                                 <span>Presented by: <strong><?= htmlspecialchars($session['presenter_name']) ?></strong></span>
-                                <a href="<?= htmlspecialchars($session['meeting_url']) ?>" target="_blank" rel="noopener noreferrer" style="color: #2d6a4f; font-weight: 700; text-decoration: none;">
-                                    View Recording & Notes ↗
-                                </a>
+                                <?php $pUrl = \App\Core\Validator::safeHttpUrl($session['meeting_url'] ?? '') ?: null; ?>
+                                <?php if ($pUrl): ?>
+                                    <a href="<?= htmlspecialchars($pUrl) ?>" target="_blank" rel="noopener noreferrer" style="color: #2d6a4f; font-weight: 700; text-decoration: none;">
+                                        View Recording & Notes ↗
+                                    </a>
+                                <?php endif; ?>
                             </div>
                         </div>
                     <?php endforeach; ?>

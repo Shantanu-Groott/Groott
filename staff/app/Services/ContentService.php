@@ -73,6 +73,10 @@ final class ContentService
         Gate::authorize('curriculum.create', [], false);
         $this->curricula->saveCurriculum($data);
         AuditService::log('curriculum.save', 'content', 'curriculum', null, null, ['id' => $data['id'], 'code' => $data['code']]);
+        if (($data['status'] ?? 'published') === 'published') {
+            (new SubjectProvisioner())->provisionFromCurriculum((string)$data['id']);
+            (new OutboxService())->dispatch('curriculum.published', ['curriculum_id' => $data['id'], 'code' => $data['code']], 'student');
+        }
     }
 
     public function addModule(array $data): string

@@ -44,6 +44,14 @@ class StudentRepository
         return $stmt->fetchAll();
     }
 
+    public function findRaw(int $id): ?array
+    {
+        $stmt = Db::student()->prepare('SELECT * FROM students WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $id]);
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
     public function find(int $id, bool $includeSensitive = false): ?array
     {
         $sensitiveCols = $includeSensitive

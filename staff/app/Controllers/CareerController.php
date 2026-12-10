@@ -17,14 +17,16 @@ class CareerController
     public function openings(Request $request, Response $response): void
     {
         Gate::authorize('career.view', [], false);
+        $repo = new CareerRepository();
         View::render('openings.index', [
-            'title'     => 'Job & Internship Openings',
-            'active'    => 'openings',
-            'subtitle'  => 'Placement roles and internship tracks visible to students.',
-            'openings'  => (new CareerRepository())->openings(),
-            'canManage' => Gate::allows('career.manage'),
-            'message'   => (string)(Session::flash('success') ?? ''),
-            'error'     => (string)(Session::flash('error') ?? ''),
+            'title'        => 'Job & Internship Openings',
+            'active'       => 'openings',
+            'subtitle'     => 'Placement roles and internship tracks visible to students.',
+            'openings'     => $repo->openings(),
+            'applications' => $repo->jobApplications(),
+            'canManage'    => Gate::allows('career.manage'),
+            'message'      => (string)(Session::flash('success') ?? ''),
+            'error'        => (string)(Session::flash('error') ?? ''),
         ], 'app');
     }
 
@@ -77,17 +79,33 @@ class CareerController
         $response->redirect('/openings');
     }
 
+    public function updateOpeningApplication(Request $request, Response $response, string $id): void
+    {
+        Gate::authorize('career.manage', [], false);
+        $status = $request->postStr('status');
+        try {
+            (new CareerRepository())->updateJobApplicationStatus((int)$id, $status);
+            AuditService::log('career.opening.application.update', 'student', 'job_application', (int)$id, null, ['status' => $status]);
+            Session::flash('success', 'Applicant status updated.');
+        } catch (\Throwable $e) {
+            Session::flash('error', db_failure($e, 'opening application update failed', $e->getMessage()));
+        }
+        $response->redirect('/openings');
+    }
+
     public function projects(Request $request, Response $response): void
     {
         Gate::authorize('career.view', [], false);
+        $repo = new CareerRepository();
         View::render('projects.index', [
-            'title'     => 'Company Projects',
-            'active'    => 'projects',
-            'subtitle'  => 'Industry briefs and live capstone collaborations.',
-            'projects'  => (new CareerRepository())->projects(),
-            'canManage' => Gate::allows('career.manage'),
-            'message'   => (string)(Session::flash('success') ?? ''),
-            'error'     => (string)(Session::flash('error') ?? ''),
+            'title'        => 'Company Projects',
+            'active'       => 'projects',
+            'subtitle'     => 'Industry briefs and live capstone collaborations.',
+            'projects'     => $repo->projects(),
+            'applications' => $repo->projectApplications(),
+            'canManage'    => Gate::allows('career.manage'),
+            'message'      => (string)(Session::flash('success') ?? ''),
+            'error'        => (string)(Session::flash('error') ?? ''),
         ], 'app');
     }
 
@@ -132,6 +150,20 @@ class CareerController
             Session::flash('success', 'Project removed.');
         } catch (\Throwable $e) {
             Session::flash('error', db_failure($e, 'project delete failed', 'Could not remove project.'));
+        }
+        $response->redirect('/projects');
+    }
+
+    public function updateProjectApplication(Request $request, Response $response, string $id): void
+    {
+        Gate::authorize('career.manage', [], false);
+        $status = $request->postStr('status');
+        try {
+            (new CareerRepository())->updateProjectApplicationStatus((int)$id, $status);
+            AuditService::log('career.project.application.update', 'student', 'project_application', (int)$id, null, ['status' => $status]);
+            Session::flash('success', 'Project application status updated.');
+        } catch (\Throwable $e) {
+            Session::flash('error', db_failure($e, 'project application update failed', $e->getMessage()));
         }
         $response->redirect('/projects');
     }

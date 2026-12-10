@@ -10,24 +10,24 @@
  *  4. Interactive Assessment Details Modal & Report Download Action
  */
 
-$avg = (float)($overallPercentage ?? 87.5);
+$avg = (float)($overallPercentage ?? 0.0);
 $examCount = (int)($totalExams ?? count($marks));
 
-// SVG circle radius 75, circumference = 2 * PI * 75 = 471.24
 $gaugeRadius = 75;
 $circumference = 471.24;
 $clampedAvg = min(max($avg, 0), 100);
 $dashOffset = round($circumference * (1 - ($clampedAvg / 100)), 2);
 
 $dist = $distribution ?? [
-    '90_100' => 4,
-    '80_90' => 3,
-    '70_80' => 1,
+    '90_100'   => 0,
+    '80_90'    => 0,
+    '70_80'    => 0,
     'under_70' => 0,
 ];
 
-$high = $highestScore ?? ['score' => 98.0, 'subject' => 'Database Management'];
-$low = $lowestScore ?? ['score' => 72.0, 'subject' => 'Ethical Hacking'];
+$high = $highestScore ?? ['score' => 0.0, 'subject' => 'No exams graded yet'];
+$low = $lowestScore ?? ['score' => 0.0, 'subject' => 'No exams graded yet'];
+$deltaVal = $termDelta ?? null;
 ?>
 
 <div class="exam-grades-container" style="display: flex; flex-direction: column; gap: 22px;">
@@ -52,8 +52,12 @@ $low = $lowestScore ?? ['score' => 72.0, 'subject' => 'Ethical Hacking'];
                 <div style="font-size: 1.55rem; font-weight: 800; color: #183324; margin: 8px 0 2px 0; font-variant-numeric: tabular-nums; line-height: 1;">
                     <?= number_format($avg, 1) ?>%
                 </div>
-                <div style="font-size: 0.72rem; color: #2d6a4f; font-weight: 700;">
-                    &uarr; +2.3% from last term
+                <div style="font-size: 0.72rem; color: <?= ($deltaVal !== null && $deltaVal < 0) ? '#b91c1c' : '#2d6a4f' ?>; font-weight: 700;">
+                    <?php if ($deltaVal !== null): ?>
+                        <?= $deltaVal >= 0 ? '&uarr; +' : '&darr; ' ?><?= number_format($deltaVal, 1) ?>% vs previous exam
+                    <?php else: ?>
+                        <?= $examCount > 0 ? 'Based on ' . $examCount . ' graded record(s)' : 'No assessments graded yet' ?>
+                    <?php endif; ?>
                 </div>
             </div>
             <!-- Green Wave Sparkline -->
@@ -80,7 +84,7 @@ $low = $lowestScore ?? ['score' => 72.0, 'subject' => 'Ethical Hacking'];
                     <?= $examCount ?>
                 </div>
                 <div style="font-size: 0.72rem; color: #1a73e8; font-weight: 700;">
-                    &uarr; 1 new
+                    <?= $examCount > 0 ? 'Recorded evaluations' : 'Pending grading' ?>
                 </div>
             </div>
             <!-- Calendar Icon -->
@@ -205,49 +209,14 @@ $low = $lowestScore ?? ['score' => 72.0, 'subject' => 'Ethical Hacking'];
                     <text x="12" y="184" fill="#94a3b8" font-size="10" font-weight="600" font-family="'Plus Jakarta Sans', sans-serif">0%</text>
                     <line x1="38" y1="180" x2="610" y2="180" stroke="#e2ece4" stroke-width="1"/>
 
-                    <!-- Area fill under spline -->
-                    <path id="trendAreaPath" 
-                          d="M60 180 L60 58.4 C76.7 57.2, 126.7 53.6, 160 51.2 C193.3 48.8, 226.7 45.2, 260 44 C293.3 42.8, 326.7 49.6, 360 48.8 C393.3 48.0, 426.7 38.4, 460 39.2 C493.3 40.0, 526.7 40.0, 560 40 L560 180 Z" 
-                          fill="url(#trendGrad)" />
+                    <!-- Area fill under spline (populated dynamically by JS) -->
+                    <path id="trendAreaPath" d="" fill="url(#trendGrad)" />
 
-                    <!-- Smooth green spline line -->
-                    <path id="trendLinePath" 
-                          d="M60 58.4 C76.7 57.2, 126.7 53.6, 160 51.2 C193.3 48.8, 226.7 45.2, 260 44 C293.3 42.8, 326.7 49.6, 360 48.8 C393.3 48.0, 426.7 38.4, 460 39.2 C493.3 40.0, 526.7 40.0, 560 40" 
-                          fill="none" stroke="#2d6a4f" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+                    <!-- Smooth green spline line (populated dynamically by JS) -->
+                    <path id="trendLinePath" d="" fill="none" stroke="#2d6a4f" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
 
                     <!-- Dynamic Group for points, score labels, active badge, and bottom X-axis months -->
-                    <g id="trendDynamicGroup">
-                        <!-- Point 1: Nov 76.0% (X: 60, Y: 58.4) -->
-                        <text x="60" y="46" fill="#183324" font-size="11" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">76.0%</text>
-                        <circle cx="60" cy="58.4" r="4.5" fill="#ffffff" stroke="#2d6a4f" stroke-width="2.5"/>
-                        <text x="60" y="202" fill="#718576" font-size="11" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">Nov</text>
-
-                        <!-- Point 2: Dec 80.5% (X: 160, Y: 51.2) -->
-                        <text x="160" y="38" fill="#183324" font-size="11" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">80.5%</text>
-                        <circle cx="160" cy="51.2" r="4.5" fill="#ffffff" stroke="#2d6a4f" stroke-width="2.5"/>
-                        <text x="160" y="202" fill="#718576" font-size="11" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">Dec</text>
-
-                        <!-- Point 3: Jan 85.0% (X: 260, Y: 44) -->
-                        <text x="260" y="30" fill="#183324" font-size="11" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">85.0%</text>
-                        <circle cx="260" cy="44" r="4.5" fill="#ffffff" stroke="#2d6a4f" stroke-width="2.5"/>
-                        <text x="260" y="202" fill="#718576" font-size="11" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">Jan</text>
-
-                        <!-- Point 4: Feb 82.0% (X: 360, Y: 48.8) -->
-                        <text x="360" y="36" fill="#183324" font-size="11" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">82.0%</text>
-                        <circle cx="360" cy="48.8" r="4.5" fill="#ffffff" stroke="#2d6a4f" stroke-width="2.5"/>
-                        <text x="360" y="202" fill="#718576" font-size="11" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">Feb</text>
-
-                        <!-- Point 5: Mar 88.0% (X: 460, Y: 39.2) -->
-                        <text x="460" y="26" fill="#183324" font-size="11" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">88.0%</text>
-                        <circle cx="460" cy="39.2" r="4.5" fill="#ffffff" stroke="#2d6a4f" stroke-width="2.5"/>
-                        <text x="460" y="202" fill="#718576" font-size="11" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">Mar</text>
-
-                        <!-- Point 6: Apr 87.5% (X: 560, Y: 40) with Green Active Badge -->
-                        <rect x="536" y="16" width="48" height="18" rx="9" fill="#1c4b32"/>
-                        <text x="560" y="29" fill="#ffffff" font-size="10" font-weight="800" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">87.5%</text>
-                        <circle cx="560" cy="40" r="5" fill="#ffffff" stroke="#1c4b32" stroke-width="3"/>
-                        <text x="560" y="202" fill="#1c4b32" font-size="11" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">Apr</text>
-                    </g>
+                    <g id="trendDynamicGroup"></g>
                 </svg>
             </div>
 
@@ -713,38 +682,7 @@ $low = $lowestScore ?? ['score' => 72.0, 'subject' => 'Ethical Hacking'];
 <!-- ==================================================== -->
 <script>
 // Dynamic Dataset for Performance Trend (6m, 1y, all)
-window.__TREND_DATA__ = <?= json_encode($trendMonths ?? [
-    '6m' => [
-        ['month' => 'Nov', 'score' => 76.0],
-        ['month' => 'Dec', 'score' => 80.5],
-        ['month' => 'Jan', 'score' => 85.0],
-        ['month' => 'Feb', 'score' => 82.0],
-        ['month' => 'Mar', 'score' => 88.0],
-        ['month' => 'Apr', 'score' => 87.5],
-    ],
-    '1y' => [
-        ['month' => 'May', 'score' => 74.0],
-        ['month' => 'Jun', 'score' => 75.5],
-        ['month' => 'Jul', 'score' => 78.0],
-        ['month' => 'Aug', 'score' => 82.0],
-        ['month' => 'Sep', 'score' => 84.5],
-        ['month' => 'Oct', 'score' => 83.0],
-        ['month' => 'Nov', 'score' => 76.0],
-        ['month' => 'Dec', 'score' => 80.5],
-        ['month' => 'Jan', 'score' => 85.0],
-        ['month' => 'Feb', 'score' => 82.0],
-        ['month' => 'Mar', 'score' => 88.0],
-        ['month' => 'Apr', 'score' => 87.5],
-    ],
-    'all' => [
-        ['month' => 'Term 1', 'score' => 75.0],
-        ['month' => 'Term 2', 'score' => 79.5],
-        ['month' => 'Term 3', 'score' => 83.0],
-        ['month' => 'Term 4', 'score' => 85.5],
-        ['month' => 'Term 5', 'score' => 88.0],
-        ['month' => 'Term 6', 'score' => 87.5],
-    ],
-], JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+window.__TREND_DATA__ = <?= json_encode($trendMonths ?? ['6m' => [], '1y' => [], 'all' => []], JSON_HEX_TAG | JSON_HEX_AMP) ?>;
 
 // Compute smooth Catmull-Rom to Cubic Bézier spline path
 function computeSplinePath(pts) {
@@ -773,7 +711,17 @@ function computeSplinePath(pts) {
 function renderTrendChart(period) {
     const rawData = window.__TREND_DATA__ || {};
     const items = rawData[period] || rawData['6m'] || [];
-    if (!items.length) return;
+    const group = document.getElementById('trendDynamicGroup');
+    const pathLine = document.getElementById('trendLinePath');
+    const pathArea = document.getElementById('trendAreaPath');
+    if (!items.length) {
+        if (pathLine) pathLine.setAttribute('d', '');
+        if (pathArea) pathArea.setAttribute('d', '');
+        if (group) {
+            group.innerHTML = '<text x="310" y="105" fill="#718576" font-size="12" font-weight="600" text-anchor="middle">No graded exams in this period yet</text>';
+        }
+        return;
+    }
 
     const count = items.length;
     const isDense = count > 8; // e.g. 1 Year (12 months)

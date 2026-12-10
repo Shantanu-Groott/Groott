@@ -76,6 +76,9 @@ final class PermissionCatalog
             ['code' => 'fees.view', 'module' => 'fees', 'label' => 'View fee invoices', 'scope_dim' => 'class', 'is_admin_only' => false, 'sort_order' => 115],
             ['code' => 'fees.manage', 'module' => 'fees', 'label' => 'Issue & remove fee invoices', 'scope_dim' => 'none', 'is_admin_only' => true, 'sort_order' => 116],
 
+            ['code' => 'certificates.view', 'module' => 'certificates', 'label' => 'View issued student certificates', 'scope_dim' => 'subject_class', 'is_admin_only' => false, 'sort_order' => 118],
+            ['code' => 'certificates.manage', 'module' => 'certificates', 'label' => 'Issue & revoke student certificates', 'scope_dim' => 'none', 'is_admin_only' => true, 'sort_order' => 119],
+
             ['code' => 'reports.attendance', 'module' => 'reports', 'label' => 'View attendance reports', 'scope_dim' => 'subject_class', 'is_admin_only' => false, 'sort_order' => 120],
             ['code' => 'reports.academic', 'module' => 'reports', 'label' => 'View academic & marks reports', 'scope_dim' => 'subject_class', 'is_admin_only' => false, 'sort_order' => 121],
             ['code' => 'reports.export', 'module' => 'reports', 'label' => 'Export reports (CSV)', 'scope_dim' => 'subject_class', 'is_admin_only' => false, 'sort_order' => 122],

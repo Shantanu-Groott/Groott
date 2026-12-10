@@ -5,7 +5,7 @@
  */
 $enrolledList = $enrolledCourses ?? [];
 $initialView = $initialView ?? 'courses';
-$activeCourseCode = $selectedTrack ?? 'CYB302';
+$activeCourseCode = $selectedTrack ?? '';
 $overallProg = (int)($overallProgress ?? 0);
 $overallCirc = 219.9;
 $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
@@ -222,14 +222,14 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                 <div>
                     <div style="display: flex; align-items: center; gap: 8px;">
                         <span id="mv-course-code" style="background: #d7e8db; color: #1c4b32; font-size: 0.72rem; font-weight: 800; padding: 2px 8px; border-radius: 6px;">
-                            CYB302
+                            <?= htmlspecialchars($activeCourseCode) ?>
                         </span>
                         <h2 id="mv-course-name" class="font-serif" style="font-size: 1.25rem; font-weight: 700; color: #183324; margin: 0; line-height: 1.2;">
-                            Ethical Hacking & Pen Testing
+                            Course Modules
                         </h2>
                     </div>
                     <p id="mv-course-subtitle" style="font-size: 0.8rem; color: #627467; margin: 2px 0 0 0;">
-                        Learn penetration testing techniques • 4 Syllabus Modules
+                        Select a module to begin
                     </p>
                 </div>
             </div>
@@ -245,9 +245,20 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
 
         </div>
 
-        <!-- 2x2 Grid of 4 Module Cards (Enlarged Icons with object-fit: cover; object-position: center;) -->
+        <!-- 2x2 Grid of Module Cards -->
         <div id="modules-grid-2x2" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px;">
             <!-- Dynamically populated by render2x2ModulesGrid -->
+        </div>
+
+        <!-- Course Assignments & Submissions Card -->
+        <div id="course-assignments-card" style="background: #ffffff; border: 1px solid #e5ece6; border-radius: 20px; padding: 22px 26px; box-shadow: 0 2px 8px rgba(0,0,0,0.02); display: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #edf2ed;">
+                <div>
+                    <h3 style="font-size: 1.05rem; font-weight: 700; color: #183324; margin: 0;">Course Assignments &amp; Submissions</h3>
+                    <p style="font-size: 0.78rem; color: #627467; margin: 2px 0 0 0;">Submit your work URL or notes for faculty grading</p>
+                </div>
+            </div>
+            <div id="course-assignments-list" style="display: flex; flex-direction: column; gap: 14px;"></div>
         </div>
 
     </div>
@@ -532,14 +543,15 @@ function showModulesView(courseCode) {
     // Update Topbar Info in Modules View
     document.getElementById('mv-course-code').textContent = course.code;
     document.getElementById('mv-course-name').textContent = course.name;
-    document.getElementById('mv-course-subtitle').textContent = course.subtitle + ' • 4 Syllabus Modules';
+    const modCount = (course.modules || []).length;
+    document.getElementById('mv-course-subtitle').textContent = course.subtitle + ' • ' + modCount + ' Syllabus Module' + (modCount === 1 ? '' : 's');
     
     const prog = course.display_progress !== undefined ? course.display_progress : course.progress;
     document.getElementById('mv-course-progbar').style.width = prog + '%';
     document.getElementById('mv-course-percent').textContent = prog + '%';
 
-    // Render the 4 Module Cards in 2x2 Grid with enlarged icons (object-fit: cover; object-position: center;)
     render2x2ModulesGrid(course);
+    renderCourseAssignments(course);
 
     // Switch view containers
     document.getElementById('courses-view-container').style.display = 'none';
@@ -559,6 +571,11 @@ function render2x2ModulesGrid(course) {
     const container = document.getElementById('modules-grid-2x2');
     container.innerHTML = '';
     const modules = course.modules || [];
+
+    if (modules.length === 0) {
+        container.innerHTML = '<div style="grid-column: 1 / -1; background: #ffffff; border: 1px dashed #d1ded4; border-radius: 18px; padding: 36px 24px; text-align: center; color: #627467;">Syllabus modules have not been published for this course yet.</div>';
+        return;
+    }
 
     modules.forEach((mod) => {
         const modNum = mod.number || 1;
@@ -956,15 +973,92 @@ function launchVirtualLabDemo() {
     alert('Launching sandbox instance for ' + currentModalCourse.name + ' (' + currentModalCourse.code + ')...\nVirtual Terminal Container active on port 4200.');
 }
 
+function renderCourseAssignments(course) {
+    const card = document.getElementById('course-assignments-card');
+    const list = document.getElementById('course-assignments-list');
+    if (!card || !list) return;
+    const assigns = course.assignments || [];
+    if (assigns.length === 0) {
+        card.style.display = 'none';
+        list.innerHTML = '';
+        return;
+    }
+    card.style.display = 'block';
+    list.innerHTML = '';
+
+    assigns.forEach(a => {
+        const sub = a.submission || null;
+        const st = sub ? sub.status : 'not_submitted';
+        const isGraded = st === 'graded';
+        const badgeBg = isGraded ? '#eaf5ee' : (st === 'submitted' ? '#e0f2fe' : '#fef3c7');
+        const badgeColor = isGraded ? '#1c4b32' : (st === 'submitted' ? '#0369a1' : '#92400e');
+        const badgeText = isGraded ? ('Graded: ' + (sub.score ?? '—') + '/' + (a.max_score || 100) + (sub.grade ? ' (' + sub.grade + ')' : '')) : (st === 'submitted' ? 'Submitted' : 'Pending');
+
+        const box = document.createElement('div');
+        box.style.cssText = 'border: 1px solid #edf2ed; border-radius: 14px; padding: 16px 18px; background: #fafcfa;';
+        box.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:8px;">
+                <div>
+                    <div style="font-size:0.74rem; color:#627467; font-weight:600;">${escapeHtml(a.module_title || 'Coursework')} ${a.due_date ? '· Due ' + escapeHtml(a.due_date) : ''} · Max ${Number(a.max_score || 100)} pts</div>
+                    <h4 style="font-size:0.95rem; font-weight:700; color:#183324; margin:2px 0 0 0;">${escapeHtml(a.title)}</h4>
+                </div>
+                <span style="font-size:0.74rem; font-weight:800; background:${badgeBg}; color:${badgeColor}; padding:4px 10px; border-radius:999px;">${escapeHtml(badgeText)}</span>
+            </div>
+            ${a.instructions ? `<p style="font-size:0.82rem; color:#435b4b; margin:0 0 10px 0; line-height:1.45;">${escapeHtml(a.instructions)}</p>` : ''}
+            ${isGraded && sub.feedback ? `<div style="font-size:0.8rem; color:#1c4b32; background:#eaf5ee; padding:8px 12px; border-radius:8px; margin-bottom:10px;"><strong>Faculty Feedback:</strong> ${escapeHtml(sub.feedback)}</div>` : ''}
+            ${!isGraded && course.is_enrolled ? `
+                <form onsubmit="submitCourseAssignment(event, '${escapeHtml(a.id)}')" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                    <input type="url" name="github_url" value="${escapeHtml(sub && sub.github_url ? sub.github_url : '')}" placeholder="https://github.com/..." style="flex:1; min-width:220px; padding:8px 12px; border:1px solid #d5e2d7; border-radius:8px; font-size:0.82rem;">
+                    <input type="text" name="comments" value="${escapeHtml(sub && sub.comments ? sub.comments : '')}" placeholder="Submission notes (optional)" style="flex:1; min-width:180px; padding:8px 12px; border:1px solid #d5e2d7; border-radius:8px; font-size:0.82rem;">
+                    <button type="submit" style="background:#1c4b32; color:#fff; border:none; border-radius:999px; padding:8px 18px; font-size:0.8rem; font-weight:700; cursor:pointer;">${sub ? 'Update Submission' : 'Submit'}</button>
+                </form>
+            ` : ''}
+        `;
+        list.appendChild(box);
+    });
+}
+
+function submitCourseAssignment(e, assignmentId) {
+    e.preventDefault();
+    const form = e.target;
+    const fd = new FormData(form);
+    fd.append('_csrf', window.__CSRF_TOKEN__);
+    fd.append('assignment_id', assignmentId);
+
+    fetch('/student/assignments/submit', {
+        method: 'POST',
+        headers: { 'Accept': 'application/json' },
+        body: fd
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (!data.success) {
+            alert(data.message || 'Submission failed.');
+            return;
+        }
+        alert(data.message || 'Assignment submitted.');
+        window.location.reload();
+    })
+    .catch(() => alert('Network error submitting assignment.'));
+}
+
 // ==========================================
 // INITIAL SETUP ON DOM LOAD
 // ==========================================
 document.addEventListener('DOMContentLoaded', function() {
     // Initial render of 2x2 grid if modules view is requested
-    const initialCourseCode = window.__ACTIVE_COURSE_CODE__ || 'CYB302';
+    const initialCourseCode = window.__ACTIVE_COURSE_CODE__ || (window.__CURRICULUM_DATA__[0] ? window.__CURRICULUM_DATA__[0].code : '');
     const course = window.__CURRICULUM_DATA__.find(t => t.code === initialCourseCode);
     if (course) {
+        document.getElementById('mv-course-code').textContent = course.code;
+        document.getElementById('mv-course-name').textContent = course.name;
+        const modCount = (course.modules || []).length;
+        document.getElementById('mv-course-subtitle').textContent = course.subtitle + ' • ' + modCount + ' Syllabus Module' + (modCount === 1 ? '' : 's');
+        const prog = course.display_progress !== undefined ? course.display_progress : course.progress;
+        document.getElementById('mv-course-progbar').style.width = prog + '%';
+        document.getElementById('mv-course-percent').textContent = prog + '%';
         render2x2ModulesGrid(course);
+        renderCourseAssignments(course);
     }
 
     // Topbar live search integration

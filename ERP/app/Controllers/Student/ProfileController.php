@@ -25,9 +25,14 @@ class ProfileController
         $userId = (int)Session::get('user_id');
         $student = Student::findByUserId($userId);
         if (!$student) {
-            $student = Student::findById(1);
+            $response->setStatusCode(403);
+            View::render('errors.403', [
+                'title'   => 'Profile Not Provisioned',
+                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
+            ]);
+            return;
         }
-        $user = User::findById((int)($student['user_id'] ?? $userId));
+        $user = User::findById((int)$student['user_id']);
 
         $studentDbId = (int)($student['id'] ?? 1);
 
@@ -208,8 +213,17 @@ class ProfileController
             Session::set('user_name', $userFields['full_name']);
         }
         if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            $userFields['email'] = mb_strtolower($email);
-            Session::set('user_email', $userFields['email']);
+            $normEmail = mb_strtolower($email);
+            $db = Database::getConnection();
+            $chkEmail = $db->prepare('SELECT id FROM users WHERE email = :email AND id != :uid LIMIT 1');
+            $chkEmail->execute(['email' => $normEmail, 'uid' => $userId]);
+            if ($chkEmail->fetch()) {
+                Session::flash('error', 'That email address is already associated with another account.');
+                $response->redirect('/student/profile');
+                return;
+            }
+            $userFields['email'] = $normEmail;
+            Session::set('user_email', $normEmail);
         }
         $userFields['phone'] = $phone !== '' ? mb_substr($phone, 0, 20) : null;
 
@@ -219,10 +233,18 @@ class ProfileController
 
         // Update students table
         if ($student) {
+            $safeGithub = \App\Core\Validator::safeHttpUrl($githubUrl);
+            $safeLinkedin = \App\Core\Validator::safeHttpUrl($linkedinUrl);
+            if (($githubUrl !== '' && $safeGithub === null) || ($linkedinUrl !== '' && $safeLinkedin === null)) {
+                Session::flash('error', 'Portfolio links must be valid http:// or https:// URLs.');
+                $response->redirect('/student/profile');
+                return;
+            }
+
             $studentFields = [
                 'bio' => $bio !== '' ? $bio : null,
-                'github_url' => ($githubUrl !== '' && filter_var($githubUrl, FILTER_VALIDATE_URL)) ? $githubUrl : ($githubUrl === '' ? null : $student['github_url']),
-                'linkedin_url' => ($linkedinUrl !== '' && filter_var($linkedinUrl, FILTER_VALIDATE_URL)) ? $linkedinUrl : ($linkedinUrl === '' ? null : $student['linkedin_url']),
+                'github_url' => $githubUrl === '' ? null : $safeGithub,
+                'linkedin_url' => $linkedinUrl === '' ? null : $safeLinkedin,
                 'track_enrolled' => $trackEnrolled !== '' ? mb_substr($trackEnrolled, 0, 100) : ($student['track_enrolled'] ?? 'Cyber Security'),
                 'guardian_name' => $guardianName !== '' ? mb_substr($guardianName, 0, 120) : null,
                 'guardian_phone' => $guardianPhone !== '' ? mb_substr($guardianPhone, 0, 20) : null,

@@ -116,9 +116,9 @@ class AcademicsController
         try {
             $result = (new SubjectProvisioner())->provisionFromCurriculum($curriculumId, $deptId, $credits);
             AuditService::log('academics.subject.provision', 'student', 'subject', (int)$result['subject_id'], null, $result);
-            Session::flash('success', $result['created']
+            Session::flash('success', ($result['status'] ?? '') === 'created'
                 ? "Provisioned subject {$result['code']} (#{$result['subject_id']})."
-                : "Subject {$result['code']} (#{$result['subject_id']}) already exists and is linked.");
+                : ($result['message'] ?? "Subject {$result['code']} (#{$result['subject_id']}) already exists and is linked."));
         } catch (\Throwable $e) {
             Session::flash('error', db_failure($e, 'subject provision failed', $e->getMessage()));
         }

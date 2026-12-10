@@ -3,10 +3,9 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Core\Database;
+use App\Core\Db;
 use App\Core\Session;
 use PDO;
-use Throwable;
 
 final class AuthService
 {
@@ -16,103 +15,75 @@ final class AuthService
     private const MAX_ACCOUNT_FAILS = 10;   // across all IPs, then the account locks
     private const LOCK_MIN          = 15;
 
-    // One message for every failure, so attackers learn nothing about which accounts exist
     private const GENERIC   = 'Invalid credentials, or the account is unavailable.';
     private const THROTTLED = 'Too many attempts. Please wait a few minutes and try again.';
 
     /** @return array{success:bool, message?:string, must_change?:bool} */
     public static function attempt(?string $realm, string $identifier, string $password, string $ip): array
     {
-        $pdo   = Database::getConnection();
+        $pdo   = Db::student();
         $id    = mb_strtolower(trim($identifier));
         $table = 'users';
 
         if (self::throttled($pdo, $id, $ip)) {
-            return [
-                'success' => false, 
-                'message' => 'Too many failed login attempts from this network. For security, please wait a few minutes before trying again.'
-            ];
+            password_verify($password, self::dummyHash());
+            AuditService::log(null, 'login.failed', 'auth', null, ['ip' => $ip, 'reason' => 'rate_limited']);
+            return ['success' => false, 'message' => self::THROTTLED];
         }
 
         $user = self::findUser($pdo, $id);
 
-        // Case 1: Account does not exist
         if (!$user) {
+            password_verify($password, self::dummyHash());
             self::record($pdo, $id, $ip, false);
             AuditService::log(null, 'login.failed', 'auth', null, ['ip' => $ip, 'reason' => 'user_not_found']);
-            return [
-                'success' => false,
-                'message' => "No account found with username or email '{$identifier}'. Please verify your spelling or contact your administrator."
-            ];
+            return ['success' => false, 'message' => self::GENERIC];
         }
 
-        // Case 2: Account is locked due to too many failed attempts
         if ((bool)$user['is_locked']) {
+            password_verify($password, self::dummyHash());
             self::record($pdo, $id, $ip, false);
             AuditService::log((int)$user['id'], 'login.failed', 'auth', (int)$user['id'], ['ip' => $ip, 'reason' => 'account_locked']);
-            $lockedTime = !empty($user['locked_until']) ? date('g:i A', strtotime((string)$user['locked_until'])) : '15 minutes';
-            return [
-                'success' => false,
-                'message' => "This account is temporarily locked due to multiple failed attempts. Please try again after {$lockedTime} or reset your password."
-            ];
+            return ['success' => false, 'message' => self::GENERIC];
         }
 
-        // Case 3: Account is inactive or suspended
         if ($user['status'] !== 'active') {
+            password_verify($password, self::dummyHash());
             self::record($pdo, $id, $ip, false);
             AuditService::log((int)$user['id'], 'login.failed', 'auth', (int)$user['id'], ['ip' => $ip, 'reason' => 'account_inactive']);
-            $statusName = ucfirst((string)$user['status']);
-            return [
-                'success' => false,
-                'message' => "This account is currently {$statusName} (not active). Please contact the institute administrator to activate your account."
-            ];
+            return ['success' => false, 'message' => self::GENERIC];
         }
 
-        // Case 4: Verify password
-        $ok = password_verify($password, $user['password_hash']);
-
-        if (!$ok) {
-            // If previous lockout expired, restart counter from 1; otherwise increment and lock when threshold reached
-            $hasExpiredLock = (!empty($user['locked_until']) && strtotime((string)$user['locked_until']) <= time());
+        if (!password_verify($password, (string)$user['password_hash'])) {
+            $hasExpiredLock = (!empty($user['locked_until']) && strtotime((string)$user['locked_until'] . ' UTC') <= time());
             if ($hasExpiredLock) {
                 $pdo->prepare("UPDATE {$table} SET failed_attempts = 1, locked_until = NULL WHERE id = :id")
                     ->execute(['id' => $user['id']]);
-                $attemptsSoFar = 1;
             } else {
                 $stmtLock = $pdo->prepare(
                     "UPDATE {$table}
                         SET failed_attempts = failed_attempts + 1,
                             locked_until = CASE
-                                WHEN failed_attempts >= :max THEN DATE_ADD(NOW(), INTERVAL " . self::LOCK_MIN . " MINUTE)
+                                WHEN failed_attempts + 1 >= :max THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL " . self::LOCK_MIN . " MINUTE)
                                 ELSE locked_until
                             END
                       WHERE id = :id"
                 );
                 $stmtLock->execute(['max' => self::MAX_ACCOUNT_FAILS, 'id' => $user['id']]);
-                $attemptsSoFar = (int)$user['failed_attempts'] + 1;
             }
 
             self::record($pdo, $id, $ip, false);
             AuditService::log((int)$user['id'], 'login.failed', 'auth', (int)$user['id'], ['ip' => $ip, 'reason' => 'invalid_password']);
-
-            $remaining = self::MAX_ACCOUNT_FAILS - $attemptsSoFar;
-            $attemptWarning = ($remaining > 0 && $remaining <= 3)
-                ? " ({$remaining} attempt" . ($remaining === 1 ? '' : 's') . " left before temporary lockout)"
-                : "";
-
-            return [
-                'success' => false,
-                'message' => "Incorrect password for this account.{$attemptWarning} Please verify your password or use 'Forgot Password'."
-            ];
+            return ['success' => false, 'message' => self::GENERIC];
         }
 
-        // Upgrade the hash silently if the cost parameters have changed
-        if (password_needs_rehash($user['password_hash'], PASSWORD_ARGON2ID)) {
+        $algo = defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT;
+        if (password_needs_rehash((string)$user['password_hash'], $algo)) {
             $pdo->prepare("UPDATE {$table} SET password_hash = :h WHERE id = :id")
-                ->execute(['h' => password_hash($password, PASSWORD_ARGON2ID), 'id' => $user['id']]);
+                ->execute(['h' => password_hash($password, $algo), 'id' => $user['id']]);
         }
 
-        $pdo->prepare("UPDATE {$table} SET failed_attempts = 0, locked_until = NULL, last_login_at = NOW() WHERE id = :id")
+        $pdo->prepare("UPDATE {$table} SET failed_attempts = 0, locked_until = NULL, last_login_at = UTC_TIMESTAMP() WHERE id = :id")
             ->execute(['id' => $user['id']]);
 
         self::record($pdo, $id, $ip, true);
@@ -124,6 +95,19 @@ final class AuthService
         AuditService::log((int)$user['id'], 'login.success', 'auth', (int)$user['id'], ['ip' => $ip]);
 
         return ['success' => true, 'must_change' => (bool)$user['must_change_password']];
+    }
+
+    public static function changePassword(int $userId, string $newPassword): void
+    {
+        $algo = defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT;
+        $hash = password_hash($newPassword, $algo);
+        Db::student()->prepare(
+            'UPDATE users SET password_hash = :h, must_change_password = 0 WHERE id = :id'
+        )->execute(['h' => $hash, 'id' => $userId]);
+
+        Session::set('_must_change', false);
+        Session::regenerateToken();
+        AuditService::log($userId, 'auth.password.changed', 'user', $userId);
     }
 
     public static function logout(string $ip): void
@@ -145,13 +129,13 @@ final class AuthService
     {
         $sql = 'SELECT u.id, u.full_name, u.email, u.username, u.password_hash, u.status, u.must_change_password,
                        u.failed_attempts, u.locked_until,
-                       (u.locked_until IS NOT NULL AND u.locked_until > NOW()) AS is_locked
+                       (u.locked_until IS NOT NULL AND u.locked_until > UTC_TIMESTAMP()) AS is_locked
                   FROM users u
              LEFT JOIN students s ON s.user_id = u.id
                  WHERE u.email = :a OR u.username = :b OR s.roll_no = :c LIMIT 1';
 
         $st = $pdo->prepare($sql);
-        $st->execute(['a' => $id, 'b' => $id, 'c' => $id]);
+        $st->execute(['a' => $id, 'b' => $id, 'c' => strtoupper($id)]);
         return $st->fetch() ?: null;
     }
 
@@ -163,7 +147,7 @@ final class AuthService
                     COUNT(*) AS by_ip
                FROM login_attempts
               WHERE ip_address = :ip AND success = 0
-                AND attempted_at > NOW() - INTERVAL ' . self::WINDOW_MIN . ' MINUTE'
+                AND attempted_at > UTC_TIMESTAMP() - INTERVAL ' . self::WINDOW_MIN . ' MINUTE'
         );
         $st->execute(['idHash' => $idHash, 'ip' => $ip]);
         $row = $st->fetch();
@@ -175,23 +159,17 @@ final class AuthService
     private static function record(PDO $pdo, string $id, string $ip, bool $success): void
     {
         $idHash = self::hashIdentifier($id);
-        $pdo->prepare('INSERT INTO login_attempts (identifier, ip_address, success) VALUES (:i, :ip, :s)')
+        $pdo->prepare('INSERT INTO login_attempts (identifier, ip_address, success, attempted_at) VALUES (:i, :ip, :s, UTC_TIMESTAMP())')
             ->execute(['i' => $idHash, 'ip' => $ip, 's' => (int)$success]);
 
-        // Minimize retention to 1 hour to reduce stored attempt metadata
         if (random_int(1, 100) === 1) {
-            $pdo->exec('DELETE FROM login_attempts WHERE attempted_at < NOW() - INTERVAL 1 HOUR');
+            $pdo->exec('DELETE FROM login_attempts WHERE attempted_at < UTC_TIMESTAMP() - INTERVAL 1 HOUR');
         }
-    }
-
-    private static function audit(PDO $pdo, ?int $uid, string $action, string $ip): void
-    {
-        AuditService::log($uid, $action, 'auth', $uid, ['ip' => $ip]);
     }
 
     private static function dummyHash(): string
     {
         static $hash = null;
-        return $hash ??= (getenv('AUTH_DUMMY_HASH') ?: password_hash('dummy-password-not-used', PASSWORD_ARGON2ID));
+        return $hash ??= (getenv('AUTH_DUMMY_HASH') ?: '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi');
     }
 }

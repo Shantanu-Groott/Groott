@@ -21,6 +21,9 @@ class View
         $content = ob_get_clean();
 
         if ($layout !== null) {
+            if ($layout === 'student' && !isset($portalSettings)) {
+                $portalSettings = \App\Models\ContentCatalog::getSettings();
+            }
             $layoutPath = dirname(dirname(__DIR__)) . '/app/Views/layouts/' . $layout . '.php';
             if (file_exists($layoutPath)) {
                 require $layoutPath;

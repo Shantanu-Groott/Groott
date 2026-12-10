@@ -1,17 +1,18 @@
 <?php
+declare(strict_types=1);
 
 namespace App\Controllers\Student;
 
+use App\Core\Database;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Core\View;
-use App\Models\ContentCatalog;
-use App\Models\Student;
 use App\Models\Attendance;
-use App\Models\Mark;
+use App\Models\ContentCatalog;
 use App\Models\Fee;
-use App\Core\Database;
+use App\Models\Mark;
+use App\Models\Student;
 
 class DashboardController
 {
@@ -19,25 +20,104 @@ class DashboardController
     {
         $userId = (int)Session::get('user_id');
         $student = Student::findByUserId($userId);
+        if (!$student) {
+            $response->setStatusCode(403);
+            View::render('errors.403', [
+                'title'   => 'Profile Not Provisioned',
+                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
+            ]);
+            return;
+        }
 
-        $attendanceStats = ['total' => 0, 'present' => 0, 'percentage' => 0];
-        $recentMarks = [];
-        $fees = [];
-        $subjects = [];
-        $activeLiveClass = null;
-        $notices = [];
-
+        $studentId = (int)$student['id'];
+        $classId = (int)$student['class_id'];
         $db = Database::getConnection();
 
-        // Check if an active live class exists
+        $attendanceStats = Attendance::getStudentStats($studentId);
+        $recentMarks = Mark::getByStudent($studentId);
+        $fees = Fee::getByStudent($studentId);
+
+        // Enrolled courses joined with content.curricula metadata & lesson counts
+        $enrollStmt = $db->prepare("
+            SELECT se.subject_id, se.status, se.progress_pct, se.enrolled_at,
+                   s.code, s.name, s.credits, s.instructor_name
+            FROM student_enrollments se
+            JOIN subjects s ON s.id = se.subject_id
+            WHERE se.student_id = :sid AND se.status != 'dropped'
+            ORDER BY se.enrolled_at DESC, s.code ASC
+        ");
+        $enrollStmt->execute(['sid' => $studentId]);
+        $enrolledRows = $enrollStmt->fetchAll();
+
+        $cmsCurricula = ContentCatalog::getCurriculaByCode();
+        $lessonStmt = $db->prepare('SELECT subject_code, lesson_code, status, updated_at FROM student_lesson_progress WHERE student_id = :sid');
+        $lessonStmt->execute(['sid' => $studentId]);
+        $doneByCourse = [];
+        $lastUpdatedByCourse = [];
+        $completedLessonsTotal = 0;
+        foreach ($lessonStmt->fetchAll() as $lp) {
+            $cc = strtoupper((string)$lp['subject_code']);
+            if ($lp['status'] === 'completed') {
+                $doneByCourse[$cc] = ($doneByCourse[$cc] ?? 0) + 1;
+                $completedLessonsTotal++;
+            }
+            if (!isset($lastUpdatedByCourse[$cc]) || strtotime((string)$lp['updated_at']) > strtotime($lastUpdatedByCourse[$cc])) {
+                $lastUpdatedByCourse[$cc] = (string)$lp['updated_at'];
+            }
+        }
+
+        $imgCycle = [
+            '/assets/img/course-network.png',
+            '/assets/img/course-hacking.png',
+            '/assets/img/course-crypto.png',
+            '/assets/img/course-incident.png',
+        ];
+        $enrolledCourses = [];
+        foreach ($enrolledRows as $idx => $row) {
+            $code = strtoupper((string)$row['code']);
+            $cms = $cmsCurricula[$code] ?? null;
+            $totalLessons = 0;
+            if ($cms) {
+                foreach (($cms['modules'] ?? []) as $m) {
+                    $totalLessons += count($m['lessons'] ?? []);
+                }
+            }
+            $done = $doneByCourse[$code] ?? 0;
+            $pct = $totalLessons > 0 ? (int)round(($done / $totalLessons) * 100) : (int)$row['progress_pct'];
+            $enrolledCourses[] = [
+                'code'          => $code,
+                'name'          => $cms ? (string)$cms['title'] : (string)$row['name'],
+                'progress_pct'  => $pct,
+                'done_lessons'  => $done,
+                'total_lessons' => $totalLessons,
+                'image'         => $imgCycle[$idx % count($imgCycle)],
+                'updated_at'    => $lastUpdatedByCourse[$code] ?? $row['enrolled_at'],
+            ];
+        }
+
+        // Batch & subject-scoped live or next upcoming session
+        $activeLiveClass = null;
+        $nextLiveClass = null;
         try {
-            $stmtLive = $db->query("SELECT * FROM live_classes WHERE status = 'live' ORDER BY scheduled_at DESC LIMIT 1");
-            $activeLiveClass = $stmtLive->fetch();
+            $subIds = array_map(static fn(array $r): int => (int)$r['subject_id'], $enrolledRows);
+            $subSql = $subIds ? '(subject_id IS NULL OR subject_id IN (' . implode(',', $subIds) . '))' : 'subject_id IS NULL';
+            $scopeSql = "(class_id IS NULL OR class_id = :cid) AND {$subSql}";
+
+            $stmtLive = $db->prepare("SELECT * FROM live_classes WHERE status = 'live' AND {$scopeSql} ORDER BY scheduled_at DESC LIMIT 1");
+            $stmtLive->execute(['cid' => $classId]);
+            $activeLiveClass = $stmtLive->fetch() ?: null;
+
+            if (!$activeLiveClass) {
+                $stmtNext = $db->prepare("SELECT * FROM live_classes WHERE status = 'scheduled' AND {$scopeSql} ORDER BY scheduled_at ASC LIMIT 1");
+                $stmtNext->execute(['cid' => $classId]);
+                $nextLiveClass = $stmtNext->fetch() ?: null;
+            }
         } catch (\Throwable $e) {
             $activeLiveClass = null;
         }
 
-        // Fetch latest institutional announcements & bulletins
+        // Merged & sorted Campus Bulletins
+        $notices = [];
         try {
             $stmtNotices = $db->query("
                 SELECT a.*, u.full_name as author_name
@@ -45,40 +125,119 @@ class DashboardController
                 LEFT JOIN users u ON a.author_id = u.id
                 WHERE a.audience IN ('all', 'students')
                 ORDER BY a.created_at DESC
-                LIMIT 4
+                LIMIT 10
             ");
-            $notices = array_slice(
-                array_merge(ContentCatalog::getPortalNotices(), $stmtNotices->fetchAll()),
-                0,
-                4
-            );
+            $merged = array_merge(ContentCatalog::getPortalNotices(), $stmtNotices->fetchAll());
+            usort($merged, static fn(array $a, array $b): int => strtotime((string)($b['created_at'] ?? '')) <=> strtotime((string)($a['created_at'] ?? '')));
+            $notices = array_slice($merged, 0, 4);
         } catch (\Throwable $e) {
-            $notices = [];
+            $notices = array_slice(ContentCatalog::getPortalNotices(), 0, 4);
         }
 
-        if ($student) {
-            $attendanceStats = Attendance::getStudentStats($student['id']);
-            $recentMarks = Mark::getByStudent($student['id']);
-            $fees = Fee::getByStudent($student['id']);
-
-            $stmt = $db->query("
-                SELECT s.*, d.name as department_name, d.code as department_code
-                FROM subjects s
-                JOIN departments d ON s.department_id = d.id
-                ORDER BY s.code ASC
-            ");
-            $subjects = $stmt->fetchAll();
-        }
+        // Dynamic Recent Activity from student DB
+        $recentActivity = $this->buildRecentActivity($db, $studentId);
 
         View::render('student.dashboard', [
-            'title' => 'Student Dashboard',
-            'student' => $student,
-            'attendanceStats' => $attendanceStats,
-            'recentMarks' => $recentMarks,
-            'fees' => $fees,
-            'subjects' => $subjects,
-            'activeLiveClass' => $activeLiveClass,
-            'notices' => $notices,
+            'title'                 => 'Student Dashboard',
+            'student'               => $student,
+            'attendanceStats'       => $attendanceStats,
+            'recentMarks'           => $recentMarks,
+            'fees'                  => $fees,
+            'enrolledCourses'       => $enrolledCourses,
+            'completedLessonsTotal' => $completedLessonsTotal,
+            'activeLiveClass'       => $activeLiveClass,
+            'nextLiveClass'         => $nextLiveClass,
+            'notices'               => $notices,
+            'recentActivity'        => $recentActivity,
         ], 'student');
+    }
+
+    private function buildRecentActivity(\PDO $db, int $studentId): array
+    {
+        $events = [];
+
+        try {
+            $stSub = $db->prepare(
+                'SELECT assignment_id, status, score, grade, feedback, updated_at
+                 FROM assessment_submissions
+                 WHERE student_id = :sid
+                 ORDER BY updated_at DESC LIMIT 5'
+            );
+            $stSub->execute(['sid' => (string)$studentId]);
+            foreach ($stSub->fetchAll() as $r) {
+                $isGraded = ($r['status'] ?? '') === 'graded';
+                $events[] = [
+                    'type'  => $isGraded ? 'Faculty Evaluation' : 'Assignment Submitted',
+                    'title' => $isGraded
+                        ? 'Assignment graded' . ($r['score'] !== null ? " ({$r['score']} pts)" : '')
+                        : 'Submitted coursework (' . $r['assignment_id'] . ')',
+                    'meta'  => (string)($r['feedback'] ?: ($r['grade'] ? 'Grade: ' . $r['grade'] : 'Pending review')),
+                    'ts'    => strtotime((string)$r['updated_at']) ?: time(),
+                    'badge' => $isGraded ? '#e8f5e9|#1e4620' : '#e0f2fe|#0369a1',
+                ];
+            }
+        } catch (\Throwable $e) {}
+
+        try {
+            $stLes = $db->prepare(
+                "SELECT subject_code, lesson_code, updated_at
+                 FROM student_lesson_progress
+                 WHERE student_id = :sid AND status = 'completed'
+                 ORDER BY updated_at DESC LIMIT 5"
+            );
+            $stLes->execute(['sid' => $studentId]);
+            foreach ($stLes->fetchAll() as $r) {
+                $events[] = [
+                    'type'  => 'Lesson Completed',
+                    'title' => "Completed {$r['subject_code']} · {$r['lesson_code']}",
+                    'meta'  => 'Curriculum progress updated',
+                    'ts'    => strtotime((string)$r['updated_at']) ?: time(),
+                    'badge' => '#eaf5ee|#1c4b32',
+                ];
+            }
+        } catch (\Throwable $e) {}
+
+        try {
+            $stCert = $db->prepare(
+                "SELECT title, cert_code, issued_on
+                 FROM certificates
+                 WHERE student_id = :sid AND status = 'active'
+                 ORDER BY issued_on DESC LIMIT 3"
+            );
+            $stCert->execute(['sid' => $studentId]);
+            foreach ($stCert->fetchAll() as $r) {
+                $events[] = [
+                    'type'  => 'Credential Issued',
+                    'title' => (string)$r['title'],
+                    'meta'  => (string)$r['cert_code'],
+                    'ts'    => strtotime((string)$r['issued_on']) ?: time(),
+                    'badge' => '#fef3c7|#92400e',
+                ];
+            }
+        } catch (\Throwable $e) {}
+
+        try {
+            $stMk = $db->prepare(
+                'SELECT m.marks_obtained, m.max_marks, s.code, e.name AS exam_name, COALESCE(e.exam_date, CURDATE()) AS dt
+                 FROM marks m
+                 JOIN exams e ON e.id = m.exam_id
+                 JOIN subjects s ON s.id = m.subject_id
+                 WHERE m.student_id = :sid
+                 ORDER BY dt DESC, m.id DESC LIMIT 3'
+            );
+            $stMk->execute(['sid' => $studentId]);
+            foreach ($stMk->fetchAll() as $r) {
+                $events[] = [
+                    'type'  => 'Exam Result',
+                    'title' => "{$r['exam_name']} · {$r['code']}",
+                    'meta'  => "Score: {$r['marks_obtained']} / {$r['max_marks']}",
+                    'ts'    => strtotime((string)$r['dt']) ?: time(),
+                    'badge' => '#eef2ff|#3730a3',
+                ];
+            }
+        } catch (\Throwable $e) {}
+
+        usort($events, static fn(array $a, array $b): int => $b['ts'] <=> $a['ts']);
+        return array_slice($events, 0, 4);
     }
 }

@@ -16,7 +16,8 @@ final class Session
         }
 
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443);
+            || ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443)
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
 
         $authCfg = require dirname(__DIR__, 2) . '/config/auth.php';
         $idleSeconds = max(300, (int)($authCfg['idle_minutes'] ?? 30) * 60);

@@ -68,6 +68,20 @@ final class IntegrityChecker
             }
         }
 
+        // 6. Job & project applications referencing missing content openings/projects
+        $openingIds = array_flip(array_map('intval', $contentDb->query('SELECT id FROM career_openings')->fetchAll(\PDO::FETCH_COLUMN)));
+        foreach ($studentDb->query('SELECT id, job_opening_id FROM job_applications')->fetchAll() as $ja) {
+            if (!isset($openingIds[(int)$ja['job_opening_id']])) {
+                $issues[] = ['severity' => 'warn', 'domain' => 'job_applications', 'detail' => "Job application #{$ja['id']} references missing content.career_openings.id={$ja['job_opening_id']}."];
+            }
+        }
+        $projectIds = array_flip(array_map('intval', $contentDb->query('SELECT id FROM company_projects')->fetchAll(\PDO::FETCH_COLUMN)));
+        foreach ($studentDb->query('SELECT id, project_id FROM project_applications')->fetchAll() as $pa) {
+            if (!isset($projectIds[(int)$pa['project_id']])) {
+                $issues[] = ['severity' => 'warn', 'domain' => 'project_applications', 'detail' => "Project application #{$pa['id']} references missing content.company_projects.id={$pa['project_id']}."];
+            }
+        }
+
         return [
             'ok'         => $issues === [],
             'issues'     => $issues,

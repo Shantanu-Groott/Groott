@@ -145,6 +145,40 @@ final class AuthController
         );
     }
 
+    public function showChangePassword(Request $request, Response $response): void
+    {
+        View::render('auth.change_password', [
+            'title'   => 'Update Password - Kalavanta Edutech ERP',
+            'error'   => Session::getFlash('error'),
+            'success' => Session::getFlash('success'),
+            'nonce'   => SecurityHeaders::nonce(),
+        ], 'auth');
+    }
+
+    public function changePassword(Request $request, Response $response): void
+    {
+        $password = $this->field($request, 'password', false);
+        $confirm  = $this->field($request, 'password_confirm', false);
+
+        if (strlen($password) < 8) {
+            $this->back($response, '/change-password', 'error', 'New password must be at least 8 characters.');
+            return;
+        }
+        if (!hash_equals($password, $confirm)) {
+            $this->back($response, '/change-password', 'error', 'The two passwords do not match.');
+            return;
+        }
+
+        $userId = (int)Session::get('user_id', 0);
+        if ($userId <= 0) {
+            $response->redirect('/login');
+            return;
+        }
+
+        AuthService::changePassword($userId, $password);
+        $this->back($response, '/student/dashboard', 'success', 'Password updated successfully.');
+    }
+
     private function render(string $mode, array $extra = []): void
     {
         View::render('auth.login', array_merge([

@@ -11,8 +11,8 @@
  *  3. Interactive Certificate Preview & Print / PDF Modal
  */
 $certList = $certificates ?? [];
-$studentName = $student['name'] ?? 'Shantanu';
-$rollNo = $student['roll_no'] ?? 'KE-STU-2025';
+$studentName = $student['name'] ?? 'Student';
+$rollNo = $student['roll_no'] ?? '';
 ?>
 
 <div class="certificates-container" style="display: flex; flex-direction: column; gap: 20px;">
@@ -39,6 +39,12 @@ $rollNo = $student['roll_no'] ?? 'KE-STU-2025';
     <!-- 2. CERTIFICATE BOXES LIST                            -->
     <!-- ==================================================== -->
     <div id="certificatesList" style="display: flex; flex-direction: column; gap: 14px;">
+        <?php if (empty($certList)): ?>
+            <div style="background: #ffffff; border: 1px dashed #d1ded4; border-radius: 18px; padding: 48px 24px; text-align: center;">
+                <p style="font-size: 1rem; font-weight: 700; color: #183324; margin: 0 0 4px 0;">No certificates issued yet</p>
+                <p style="font-size: 0.84rem; color: #627467; margin: 0;">Completed course credentials and event certificates issued by faculty will appear here.</p>
+            </div>
+        <?php endif; ?>
         <?php foreach ($certList as $c): ?>
             <?php 
                 $cJson = htmlspecialchars(json_encode($c), ENT_QUOTES, 'UTF-8');
@@ -193,24 +199,24 @@ $rollNo = $student['roll_no'] ?? 'KE-STU-2025';
                 <!-- Signatures Row -->
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: flex-end; border-top: 1px solid #edf2ed; padding-top: 20px; margin-top: 24px; font-size: 0.76rem;">
                     <div style="text-align: left;">
-                        <div style="font-family: serif; font-style: italic; font-size: 1.05rem; font-weight: 600; color: #183324; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; display: inline-block;">
-                            Robert Miller
+                        <div id="modalCertInstructor" style="font-family: serif; font-style: italic; font-size: 1.05rem; font-weight: 600; color: #183324; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; display: inline-block;">
+                            Faculty Lead
                         </div>
-                        <p style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;">Prof. Robert Miller</p>
-                        <p style="font-size: 0.68rem; color: #718576; margin: 0;">Faculty Lead</p>
+                        <p id="modalCertInstructorLabel" style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;">Faculty Lead</p>
+                        <p style="font-size: 0.68rem; color: #718576; margin: 0;">Course Instructor</p>
                     </div>
 
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
                         <span style="font-size: 0.7rem; color: #718576; font-weight: 500;">Issued on</span>
-                        <strong style="font-size: 0.8rem; color: #183324;" id="modalCertDate">Apr 20, 2025</strong>
+                        <strong style="font-size: 0.8rem; color: #183324;" id="modalCertDate">—</strong>
                     </div>
 
                     <div style="text-align: right;">
-                        <div style="font-family: serif; font-style: italic; font-size: 1.05rem; font-weight: 600; color: #183324; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; display: inline-block;">
+                        <div id="modalCertIssuer" style="font-family: serif; font-style: italic; font-size: 1.05rem; font-weight: 600; color: #183324; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; display: inline-block;">
                             Academic Dean
                         </div>
-                        <p style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;">Dr. Vikram Malhotra</p>
-                        <p style="font-size: 0.68rem; color: #718576; margin: 0;">Director of Academics</p>
+                        <p id="modalCertIssuerLabel" style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;">Authorized Signatory</p>
+                        <p style="font-size: 0.68rem; color: #718576; margin: 0;">Kalavanta Edutech</p>
                     </div>
                 </div>
 
@@ -438,7 +444,11 @@ function openCertificateModal(cert) {
     document.getElementById('modalCertTitle').textContent = cert.title || 'Certificate of Completion';
     document.getElementById('modalCertDesc').textContent = cert.description || '';
     document.getElementById('modalCertDate').textContent = cert.issued_on || '';
-    document.getElementById('modalCertCode').textContent = cert.cert_code || 'KLVT-CERT-2025';
+    document.getElementById('modalCertCode').textContent = cert.cert_code || '';
+    document.getElementById('modalCertInstructor').textContent = cert.instructor || 'Faculty Lead';
+    document.getElementById('modalCertInstructorLabel').textContent = cert.instructor || 'Faculty Lead';
+    document.getElementById('modalCertIssuer').textContent = cert.issued_by || 'Academic Dean';
+    document.getElementById('modalCertIssuerLabel').textContent = cert.issued_by || 'Authorized Signatory';
 
     const modal = document.getElementById('certificateModal');
     if (modal) modal.style.display = 'flex';

@@ -1,0 +1,180 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Core\Db;
+
+$studentDb = Db::student();
+$contentDb = Db::content();
+
+fwrite(STDOUT, "=== Running Student & Content Portal Sync Migration ===\n");
+
+// 1. Widen subjects.code to VARCHAR(64) to match content.curricula.code
+$colType = (string)$studentDb->query(
+    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'subjects' AND COLUMN_NAME = 'code'"
+)->fetchColumn();
+if (strtolower($colType) !== 'varchar(64)') {
+    $studentDb->exec('ALTER TABLE `subjects` MODIFY COLUMN `code` VARCHAR(64) NOT NULL');
+    fwrite(STDOUT, "[OK] Widened subjects.code to VARCHAR(64).\n");
+} else {
+    fwrite(STDOUT, "[SKIP] subjects.code already VARCHAR(64).\n");
+}
+
+// 2. Add verification workflow columns to fee_payments (default existing rows to 'verified')
+$fpCols = $studentDb->query('SHOW COLUMNS FROM `fee_payments`')->fetchAll(\PDO::FETCH_COLUMN);
+$fpAlters = [];
+if (!in_array('status', $fpCols, true)) {
+    $fpAlters[] = "ADD COLUMN `status` ENUM('pending_verification','verified','rejected') NOT NULL DEFAULT 'verified' AFTER `txn_ref`";
+}
+if (!in_array('verified_by', $fpCols, true)) {
+    $fpAlters[] = 'ADD COLUMN `verified_by` VARCHAR(120) NULL AFTER `status`';
+}
+if (!in_array('verified_at', $fpCols, true)) {
+    $fpAlters[] = 'ADD COLUMN `verified_at` DATETIME NULL AFTER `verified_by`';
+}
+if (!in_array('notes', $fpCols, true)) {
+    $fpAlters[] = 'ADD COLUMN `notes` VARCHAR(255) NULL AFTER `verified_at`';
+}
+if ($fpAlters) {
+    $studentDb->exec('ALTER TABLE `fee_payments` ' . implode(', ', $fpAlters));
+    fwrite(STDOUT, "[OK] Added fee_payments verification columns.\n");
+} else {
+    fwrite(STDOUT, "[SKIP] fee_payments verification columns already exist.\n");
+}
+
+// 3. Create certificates table in student DB
+$studentDb->exec(
+    "CREATE TABLE IF NOT EXISTS `certificates` (
+        `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        `student_id` INT UNSIGNED NOT NULL,
+        `subject_id` INT UNSIGNED NULL,
+        `title` VARCHAR(180) NOT NULL,
+        `description` TEXT NULL,
+        `category` ENUM('course','event','others') NOT NULL DEFAULT 'course',
+        `cert_code` VARCHAR(64) NOT NULL,
+        `issued_on` DATE NOT NULL,
+        `issued_by` VARCHAR(120) NOT NULL DEFAULT 'Academic Dean',
+        `status` ENUM('active','revoked') NOT NULL DEFAULT 'active',
+        `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`id`),
+        UNIQUE KEY `uq_certificates_code` (`cert_code`),
+        KEY `idx_certificates_student` (`student_id`),
+        CONSTRAINT `fk_cert_student` FOREIGN KEY (`student_id`) REFERENCES `students` (`id`) ON DELETE CASCADE,
+        CONSTRAINT `fk_cert_subject` FOREIGN KEY (`subject_id`) REFERENCES `subjects` (`id`) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+);
+fwrite(STDOUT, "[OK] certificates table ready.\n");
+
+// 4. Backfill student.job_openings -> content.career_openings & remap job_applications if needed
+$fkOpenings = $studentDb->query(
+    "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'job_applications'
+       AND COLUMN_NAME = 'job_opening_id'
+       AND REFERENCED_TABLE_NAME = 'job_openings'"
+)->fetchAll(\PDO::FETCH_COLUMN);
+
+$oldOpeningRows = $studentDb->query('SELECT * FROM `job_openings` ORDER BY id ASC')->fetchAll();
+$openingIdMap = [];
+$chkOpen = $contentDb->prepare('SELECT id FROM `career_openings` WHERE title = :t AND company_name = :c LIMIT 1');
+$insOpen = $contentDb->prepare(
+    'INSERT INTO `career_openings` (company_name, title, course_codes, employment_type, location, description, skills, application_url, application_email, deadline, status)
+     VALUES (:co, :ti, :cc, :et, :loc, :desc, :sk, NULL, :em, :dl, :st)'
+);
+foreach ($oldOpeningRows as $row) {
+    $chkOpen->execute(['t' => $row['title'], 'c' => $row['company_name']]);
+    $cid = $chkOpen->fetchColumn();
+    if (!$cid) {
+        $dl = null;
+        if (!empty($row['deadline']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$row['deadline'])) {
+            $dl = $row['deadline'];
+        } elseif (!empty($row['deadline'])) {
+            $ts = strtotime((string)$row['deadline']);
+            if ($ts !== false) {
+                $dl = date('Y-m-d', $ts);
+            }
+        }
+        $insOpen->execute([
+            'co'   => $row['company_name'],
+            'ti'   => $row['title'],
+            'cc'   => (string)($row['course_codes'] ?? 'ALL'),
+            'et'   => (string)($row['employment_type'] ?? 'Full Time'),
+            'loc'  => (string)($row['location'] ?? 'Remote'),
+            'desc' => (string)($row['description'] ?? ''),
+            'sk'   => (string)($row['skills'] ?? ''),
+            'em'   => (string)($row['application_email'] ?? ''),
+            'dl'   => $dl,
+            'st'   => ($row['status'] ?? '') === 'closed' ? 'closed' : 'active',
+        ]);
+        $cid = (int)$contentDb->lastInsertId();
+    }
+    $openingIdMap[(int)$row['id']] = (int)$cid;
+}
+foreach ($fkOpenings as $fkName) {
+    $safeFk = str_replace('`', '``', (string)$fkName);
+    $studentDb->exec("ALTER TABLE `job_applications` DROP FOREIGN KEY `{$safeFk}`");
+    fwrite(STDOUT, "[OK] Dropped cross-table FK {$fkName} on job_applications.\n");
+}
+if ($openingIdMap) {
+    $upApp = $studentDb->prepare('UPDATE `job_applications` SET `job_opening_id` = :new_id WHERE `job_opening_id` = :old_id');
+    foreach ($openingIdMap as $oldId => $newId) {
+        if ($oldId !== $newId) {
+            $upApp->execute(['new_id' => $newId, 'old_id' => $oldId]);
+        }
+    }
+}
+
+// 5. Backfill student.student_projects -> content.company_projects & remap project_applications if needed
+$fkProjects = $studentDb->query(
+    "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'project_applications'
+       AND COLUMN_NAME = 'project_id'
+       AND REFERENCED_TABLE_NAME = 'student_projects'"
+)->fetchAll(\PDO::FETCH_COLUMN);
+
+$oldProjectRows = $studentDb->query('SELECT * FROM `student_projects` ORDER BY id ASC')->fetchAll();
+$projectIdMap = [];
+$chkProj = $contentDb->prepare('SELECT id FROM `company_projects` WHERE title = :t AND company_name = :c LIMIT 1');
+$insProj = $contentDb->prepare(
+    'INSERT INTO `company_projects` (company_name, title, course_codes, project_type, location, description, skills, engagement, contact_url, contact_email, status)
+     VALUES (:co, :ti, :cc, :pt, :loc, :desc, :sk, :eng, NULL, :em, :st)'
+);
+foreach ($oldProjectRows as $row) {
+    $chkProj->execute(['t' => $row['title'], 'c' => $row['company_name']]);
+    $cid = $chkProj->fetchColumn();
+    if (!$cid) {
+        $insProj->execute([
+            'co'   => $row['company_name'],
+            'ti'   => $row['title'],
+            'cc'   => (string)($row['course_codes'] ?? 'ALL'),
+            'pt'   => (string)($row['project_type'] ?? 'Industry Practical Lab'),
+            'loc'  => (string)($row['location'] ?? 'Remote'),
+            'desc' => (string)($row['description'] ?? ''),
+            'sk'   => (string)($row['skills'] ?? ''),
+            'eng'  => (string)($row['engagement'] ?? '8 Weeks'),
+            'em'   => (string)($row['contact_email'] ?? ''),
+            'st'   => in_array($row['status'] ?? '', ['open', 'in_progress', 'completed'], true) ? $row['status'] : 'open',
+        ]);
+        $cid = (int)$contentDb->lastInsertId();
+    }
+    $projectIdMap[(int)$row['id']] = (int)$cid;
+}
+foreach ($fkProjects as $fkName) {
+    $safeFk = str_replace('`', '``', (string)$fkName);
+    $studentDb->exec("ALTER TABLE `project_applications` DROP FOREIGN KEY `{$safeFk}`");
+    fwrite(STDOUT, "[OK] Dropped cross-table FK {$fkName} on project_applications.\n");
+}
+if ($projectIdMap) {
+    $upProjApp = $studentDb->prepare('UPDATE `project_applications` SET `project_id` = :new_id WHERE `project_id` = :old_id');
+    foreach ($projectIdMap as $oldId => $newId) {
+        if ($oldId !== $newId) {
+            $upProjApp->execute(['new_id' => $newId, 'old_id' => $oldId]);
+        }
+    }
+}
+
+fwrite(STDOUT, "Migration complete.\n");

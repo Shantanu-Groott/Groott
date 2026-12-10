@@ -26,6 +26,7 @@ final class Gate
         'announcements.view' => '/notices',
         'career.view'        => '/openings',
         'fees.view'          => '/fees',
+        'certificates.view'  => '/certificates',
         'reports.attendance' => '/reports',
         'reports.academic'   => '/reports',
         'staff.view'         => '/staff',

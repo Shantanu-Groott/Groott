@@ -95,3 +95,64 @@ use App\Core\View;
     <?php endif; ?>
   </div>
 </div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Payment Submissions &amp; Verification</h2>
+      <p class="hint"><?= count($payments ?? []) ?> transaction(s) in scope.</p>
+    </div>
+  </div>
+  <?php if (empty($payments)): ?>
+    <div class="empty">No payment submissions recorded yet.</div>
+  <?php else: ?>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Student</th>
+            <th>Invoice</th>
+            <th>Method &amp; Ref</th>
+            <th>Amount</th>
+            <th>Status</th>
+            <?php if ($canManage): ?>
+              <th class="right">Verification</th>
+            <?php endif; ?>
+          </tr>
+        </thead>
+        <tbody>
+          <?php foreach ($payments as $p): ?>
+            <tr>
+              <td>
+                <div class="cell-title"><?= h($p['student_name']) ?></div>
+                <div class="cell-sub mono"><?= h($p['roll_no']) ?></div>
+              </td>
+              <td><?= h($p['fee_title']) ?></td>
+              <td>
+                <div><?= h($p['method']) ?></div>
+                <div class="cell-sub mono"><?= h($p['txn_ref'] ?? '—') ?></div>
+              </td>
+              <td class="mono"><?= number_format((float)$p['amount'], 2) ?></td>
+              <td>
+                <span class="badge <?= ($p['status'] === 'verified') ? '' : 'badge-amber' ?>"><?= h($p['status']) ?></span>
+              </td>
+              <?php if ($canManage): ?>
+                <td class="right">
+                  <?php if (($p['status'] ?? '') === 'pending_verification'): ?>
+                    <form method="post" action="<?= h(View::url('/fees/payments/' . (int)$p['id'] . '/review')) ?>" style="display:inline-flex;gap:6px;">
+                      <?= csrf_field() ?>
+                      <button type="submit" name="decision" value="verified" class="btn btn-primary" style="padding:4px 10px;font-size:12px;">Verify</button>
+                      <button type="submit" name="decision" value="rejected" class="btn-link danger">Reject</button>
+                    </form>
+                  <?php else: ?>
+                    <span class="hint"><?= h($p['verified_by'] ?? 'System') ?></span>
+                  <?php endif; ?>
+                </td>
+              <?php endif; ?>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php endif; ?>
+</div>

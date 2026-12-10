@@ -41,7 +41,11 @@ final class Validator
         if ($s === '') {
             return '';
         }
-        return filter_var($s, FILTER_VALIDATE_URL) ? $s : null;
+        if (!filter_var($s, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+        $scheme = strtolower((string)parse_url($s, PHP_URL_SCHEME));
+        return in_array($scheme, ['http', 'https'], true) ? $s : null;
     }
 
     public static function csvSafeCell(string $val): string

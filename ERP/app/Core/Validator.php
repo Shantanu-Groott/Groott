@@ -82,4 +82,17 @@ class Validator
     {
         return $this->errors[$field][0] ?? null;
     }
+
+    public static function safeHttpUrl(mixed $val): ?string
+    {
+        $s = trim((string)($val ?? ''));
+        if ($s === '') {
+            return '';
+        }
+        if (!filter_var($s, FILTER_VALIDATE_URL)) {
+            return null;
+        }
+        $scheme = strtolower((string)parse_url($s, PHP_URL_SCHEME));
+        return in_array($scheme, ['http', 'https'], true) ? $s : null;
+    }
 }

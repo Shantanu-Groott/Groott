@@ -46,14 +46,18 @@ class CurriculumController
 
         try {
             (new ContentService())->saveCurriculum([
-                'id'            => $id,
-                'code'          => $code,
-                'title'         => $title,
-                'description'   => $request->postStr('description'),
-                'display_order' => (int)$request->post('display_order', 1),
-                'status'        => in_array($request->postStr('status'), ['draft', 'published'], true) ? $request->postStr('status') : 'published',
+                'id'               => $id,
+                'code'             => $code,
+                'title'            => $title,
+                'description'      => $request->postStr('description'),
+                'level'            => $request->postStr('level'),
+                'duration_weeks'   => (int)$request->post('duration_weeks', 0),
+                'batch_timing'     => $request->postStr('batch_timing'),
+                'instructor_name'  => $request->postStr('instructor_name'),
+                'instructor_title' => $request->postStr('instructor_title'),
+                'status'           => in_array($request->postStr('status'), ['draft', 'published', 'archived'], true) ? $request->postStr('status') : 'published',
             ]);
-            Session::flash('success', "Curriculum {$code} saved.");
+            Session::flash('success', "Curriculum {$code} saved and provisioned.");
         } catch (\Throwable $e) {
             Session::flash('error', db_failure($e, 'curriculum save failed', 'Could not save curriculum.'));
         }

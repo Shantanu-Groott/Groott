@@ -3,8 +3,9 @@
  * Kalavanta Edutech - Student Fees, Invoices & Payment Portal
  * DB-driven metrics, invoices list with partial/unpaid/paid states, interactive payment modal, and printable receipts.
  */
-$studentName = $student['name'] ?? \App\Core\Session::get('user_name', 'Shantanu');
-$rollNo = $student['roll_no'] ?? 'COMP-2026-001';
+$studentName = $student['name'] ?? \App\Core\Session::get('user_name', 'Student');
+$rollNo = $student['roll_no'] ?? '';
+$pendingVerTotal = (float)($totalPendingVerification ?? 0.0);
 ?>
 
 <div class="fees-desk-wrapper" style="display: flex; flex-direction: column; gap: 22px;">
@@ -49,7 +50,10 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
                     ₹<?= number_format($totalPaid, 2) ?>
                 </div>
                 <div style="font-size: 0.72rem; color: #2d6a4f; font-weight: 700;">
-                    <?= count($payments) ?> verified transaction<?= count($payments) === 1 ? '' : 's' ?>
+                    <?= count(array_filter($payments, fn($x) => ($x['status'] ?? 'verified') === 'verified')) ?> verified transaction(s)
+                    <?php if ($pendingVerTotal > 0): ?>
+                        &middot; <span style="color:#b45309;">₹<?= number_format($pendingVerTotal, 2) ?> pending</span>
+                    <?php endif; ?>
                 </div>
             </div>
         </div>
@@ -158,7 +162,10 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
 
                                 <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 16px; font-size: 0.82rem; color: #627467; font-weight: 600;">
                                     <span>Total: <strong style="color: #183324;">₹<?= number_format($f['amount_num'], 2) ?></strong></span>
-                                    <span>Paid: <strong style="color: #2d6a4f;">₹<?= number_format($f['paid_num'], 2) ?></strong></span>
+                                    <span>Verified Paid: <strong style="color: #2d6a4f;">₹<?= number_format($f['paid_num'], 2) ?></strong></span>
+                                    <?php if (($f['pending_num'] ?? 0) > 0): ?>
+                                        <span>Pending Verification: <strong style="color: #d97706;">₹<?= number_format((float)$f['pending_num'], 2) ?></strong></span>
+                                    <?php endif; ?>
                                     <?php if (!$isPaid): ?>
                                         <span>Due Balance: <strong style="color: #b45309;">₹<?= number_format($f['balance_num'], 2) ?></strong></span>
                                     <?php endif; ?>
@@ -175,10 +182,15 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
 
                         <!-- Right: Pay Now / Paid Badge -->
                         <div style="flex-shrink: 0;">
+                            <?php $submittableBalance = max(0.0, round($f['balance_num'] - (float)($f['pending_num'] ?? 0), 2)); ?>
                             <?php if ($isPaid): ?>
                                 <span style="display: inline-flex; align-items: center; gap: 6px; background: #eaf5ee; color: #1e7046; border: 1px solid #b6dec2; border-radius: 9999px; padding: 9px 22px; font-size: 0.84rem; font-weight: 700;">
                                     <span>Settled</span>
                                     <span>✓</span>
+                                </span>
+                            <?php elseif ($submittableBalance <= 0.01): ?>
+                                <span style="display: inline-flex; align-items: center; gap: 6px; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; border-radius: 9999px; padding: 9px 18px; font-size: 0.82rem; font-weight: 700;">
+                                    Pending Verification
                                 </span>
                             <?php else: ?>
                                 <button type="button"
@@ -188,10 +200,10 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
                                             "title" => $f["title"],
                                             "amount" => $f["amount_num"],
                                             "paid" => $f["paid_num"],
-                                            "balance" => $f["balance_num"],
+                                            "balance" => $submittableBalance,
                                             "due_date" => $f["formatted_due"],
                                         ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'>
-                                    <span>Pay ₹<?= number_format($f['balance_num'], 2) ?></span>
+                                    <span>Submit Payment ₹<?= number_format($submittableBalance, 2) ?></span>
                                     <span>&rarr;</span>
                                 </button>
                             <?php endif; ?>
@@ -228,14 +240,16 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
                             <th style="padding: 10px 12px;">Txn Ref</th>
                             <th style="padding: 10px 12px;">Invoice / Fee</th>
                             <th style="padding: 10px 12px;">Method</th>
-                            <th style="padding: 10px 12px;">Paid At</th>
+                            <th style="padding: 10px 12px;">Status</th>
+                            <th style="padding: 10px 12px;">Submitted At</th>
                             <th style="padding: 10px 12px;">Amount</th>
                             <th style="padding: 10px 12px; text-align: right;">Receipt</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($payments as $p): ?>
-                            <tr class="payment-history-row" data-search="<?= htmlspecialchars(strtolower(($p['txn_ref'] ?? '') . ' ' . $p['fee_title'] . ' ' . $p['method'])) ?>" style="border-bottom: 1px solid #f4f7f4;">
+                            <?php $pStatus = (string)($p['status'] ?? 'verified'); ?>
+                            <tr class="payment-history-row" data-search="<?= htmlspecialchars(strtolower(($p['txn_ref'] ?? '') . ' ' . $p['fee_title'] . ' ' . $p['method'] . ' ' . $pStatus)) ?>" style="border-bottom: 1px solid #f4f7f4;">
                                 <td style="padding: 14px 12px; font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #1c4b32;">
                                     <?= htmlspecialchars($p['txn_ref'] ?: ('PAY-' . $p['id'])) ?>
                                 </td>
@@ -245,6 +259,15 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
                                 <td style="padding: 14px 12px; color: #627467;">
                                     <?= htmlspecialchars($p['method']) ?>
                                 </td>
+                                <td style="padding: 14px 12px;">
+                                    <?php if ($pStatus === 'verified'): ?>
+                                        <span style="font-size: 0.72rem; font-weight: 800; background: #eaf5ee; color: #1c4b32; padding: 3px 10px; border-radius: 999px;">Verified</span>
+                                    <?php elseif ($pStatus === 'rejected'): ?>
+                                        <span style="font-size: 0.72rem; font-weight: 800; background: #fee2e2; color: #991b1b; padding: 3px 10px; border-radius: 999px;">Rejected</span>
+                                    <?php else: ?>
+                                        <span style="font-size: 0.72rem; font-weight: 800; background: #fef3c7; color: #92400e; padding: 3px 10px; border-radius: 999px;">Pending Verification</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td style="padding: 14px 12px; color: #627467;">
                                     <?= htmlspecialchars(date('M d, Y · h:i A', strtotime($p['paid_at']))) ?>
                                 </td>
@@ -252,19 +275,25 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
                                     ₹<?= number_format((float)$p['amount'], 2) ?>
                                 </td>
                                 <td style="padding: 14px 12px; text-align: right;">
-                                    <button type="button"
-                                            onclick='openReceiptModal(<?= json_encode([
-                                                "txn_ref" => $p["txn_ref"] ?: ("PAY-" . $p["id"]),
-                                                "fee_title" => $p["fee_title"],
-                                                "method" => $p["method"],
-                                                "amount" => number_format((float)$p["amount"], 2),
-                                                "paid_at" => date("F d, Y · h:i A", strtotime($p["paid_at"])),
-                                                "student_name" => $studentName,
-                                                "roll_no" => $rollNo,
-                                            ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
-                                            style="background: #eaf5ee; color: #1c4b32; border: 1px solid #cfe3d4; border-radius: 9999px; padding: 5px 14px; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
-                                        View Receipt
-                                    </button>
+                                    <?php if ($pStatus === 'verified'): ?>
+                                        <button type="button"
+                                                onclick='openReceiptModal(<?= json_encode([
+                                                    "txn_ref" => $p["txn_ref"] ?: ("PAY-" . $p["id"]),
+                                                    "fee_title" => $p["fee_title"],
+                                                    "method" => $p["method"],
+                                                    "amount" => number_format((float)$p["amount"], 2),
+                                                    "paid_at" => date("F d, Y · h:i A", strtotime($p["paid_at"])),
+                                                    "student_name" => $studentName,
+                                                    "roll_no" => $rollNo,
+                                                ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>)'
+                                                style="background: #eaf5ee; color: #1c4b32; border: 1px solid #cfe3d4; border-radius: 9999px; padding: 5px 14px; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
+                                            View Receipt
+                                        </button>
+                                    <?php elseif ($pStatus === 'rejected'): ?>
+                                        <span style="font-size: 0.76rem; color: #991b1b; font-weight: 600;">Not Verified</span>
+                                    <?php else: ?>
+                                        <span style="font-size: 0.76rem; color: #92400e; font-weight: 600;">Awaiting Confirmation</span>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -304,42 +333,31 @@ $rollNo = $student['roll_no'] ?? 'COMP-2026-001';
 
             <div>
                 <label style="display: block; font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #2d4a37; margin-bottom: 6px;">Payment Method</label>
-                <select id="pmMethodSelect" onchange="toggleMethodFields(this.value)" style="width: 100%; box-sizing: border-box; padding: 11px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.88rem; font-weight: 600; color: #183324; background: #ffffff;">
+                <select id="pmMethodSelect" style="width: 100%; box-sizing: border-box; padding: 11px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.88rem; font-weight: 600; color: #183324; background: #ffffff;">
                     <option value="UPI">UPI (GPay / PhonePe / Paytm)</option>
-                    <option value="Credit / Debit Card">Credit / Debit Card</option>
                     <option value="Net Banking">Net Banking</option>
+                    <option value="Bank Transfer">Bank Transfer (NEFT / IMPS)</option>
+                    <option value="Payment Gateway">Payment Gateway</option>
                 </select>
             </div>
 
-            <div id="pmUpiBox">
-                <label style="display: block; font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #2d4a37; margin-bottom: 6px;">UPI ID / VPA</label>
-                <input type="text" id="pmUpiInput" placeholder="shantanu@oksbi" style="width: 100%; box-sizing: border-box; padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.88rem;">
+            <div>
+                <label style="display: block; font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #2d4a37; margin-bottom: 6px;">UTR / Gateway Reference (Optional)</label>
+                <input type="text" id="pmRefInput" maxlength="80" placeholder="e.g. UTR4298123456 or Gateway Order ID" style="width: 100%; box-sizing: border-box; padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.88rem;">
             </div>
 
-            <div id="pmCardBox" style="display: none; flex-direction: column; gap: 10px;">
-                <div>
-                    <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #2d4a37; margin-bottom: 4px;">Cardholder Name</label>
-                    <input type="text" value="<?= htmlspecialchars($studentName) ?>" style="width: 100%; box-sizing: border-box; padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.86rem;">
-                </div>
-                <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px;">
-                    <input type="text" maxlength="19" placeholder="•••• •••• •••• 4242" style="padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.86rem;">
-                    <input type="text" maxlength="5" placeholder="MM/YY" style="padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.86rem;">
-                </div>
+            <div>
+                <label style="display: block; font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #2d4a37; margin-bottom: 6px;">Notes (Optional)</label>
+                <input type="text" id="pmNotesInput" maxlength="200" placeholder="Payer name or remarks" style="width: 100%; box-sizing: border-box; padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.88rem;">
             </div>
 
-            <div id="pmNetBox" style="display: none;">
-                <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #2d4a37; margin-bottom: 6px;">Select Bank</label>
-                <select style="width: 100%; padding: 10px 14px; border: 1px solid #dbe5db; border-radius: 10px; font-size: 0.86rem; background: #ffffff;">
-                    <option>State Bank of India</option>
-                    <option>HDFC Bank</option>
-                    <option>ICICI Bank</option>
-                    <option>Axis Bank</option>
-                </select>
+            <div style="background: #fefce8; border: 1px solid #fde68a; border-radius: 12px; padding: 10px 14px; font-size: 0.78rem; color: #854d0e; line-height: 1.4;">
+                Submissions stay in <strong>Pending Verification</strong> until confirmed by the payment gateway webhook or Accounts office.
             </div>
 
             <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px;">
                 <button type="button" onclick="closePaymentModal()" style="background: transparent; border: 1px solid #dbe5db; border-radius: 9999px; padding: 9px 20px; font-size: 0.85rem; font-weight: 600; color: #627467; cursor: pointer;">Cancel</button>
-                <button type="submit" id="pmSubmitBtn" style="background: #1c4b32; color: #ffffff; border: none; border-radius: 9999px; padding: 10px 24px; font-size: 0.88rem; font-weight: 700; cursor: pointer;">Confirm & Pay &rarr;</button>
+                <button type="submit" id="pmSubmitBtn" style="background: #1c4b32; color: #ffffff; border: none; border-radius: 9999px; padding: 10px 24px; font-size: 0.88rem; font-weight: 700; cursor: pointer;">Submit for Verification &rarr;</button>
             </div>
         </form>
     </div>
@@ -437,12 +455,6 @@ function filterFees(filter, btn) {
     });
 }
 
-function toggleMethodFields(method) {
-    document.getElementById('pmUpiBox').style.display = (method === 'UPI') ? 'block' : 'none';
-    document.getElementById('pmCardBox').style.display = (method === 'Credit / Debit Card') ? 'flex' : 'none';
-    document.getElementById('pmNetBox').style.display = (method === 'Net Banking') ? 'block' : 'none';
-}
-
 function openPaymentModal(feeData) {
     currentFeeMax = parseFloat(feeData.balance || 0);
     document.getElementById('pmFeeId').value = feeData.id;
@@ -451,7 +463,8 @@ function openPaymentModal(feeData) {
     const amtInput = document.getElementById('pmAmountInput');
     amtInput.max = currentFeeMax.toFixed(2);
     amtInput.value = currentFeeMax.toFixed(2);
-
+    document.getElementById('pmRefInput').value = '';
+    document.getElementById('pmNotesInput').value = '';
     document.getElementById('paymentModalBackdrop').style.display = 'flex';
 }
 
@@ -464,6 +477,8 @@ function submitFeePayment(e) {
     const feeId = document.getElementById('pmFeeId').value;
     const amount = parseFloat(document.getElementById('pmAmountInput').value || 0);
     const method = document.getElementById('pmMethodSelect').value;
+    const ref = (document.getElementById('pmRefInput').value || '').trim();
+    const notes = (document.getElementById('pmNotesInput').value || '').trim();
 
     if (amount <= 0 || amount > currentFeeMax + 0.01) {
         alert('Please enter an amount between ₹1.00 and ₹' + currentFeeMax.toFixed(2));
@@ -472,13 +487,15 @@ function submitFeePayment(e) {
 
     const btn = document.getElementById('pmSubmitBtn');
     btn.disabled = true;
-    btn.textContent = 'Processing...';
+    btn.textContent = 'Submitting...';
 
     const formData = new FormData();
     formData.append('_csrf', FEES_CSRF_TOKEN);
     formData.append('fee_id', feeId);
     formData.append('amount', amount.toFixed(2));
     formData.append('method', method);
+    formData.append('payment_ref', ref);
+    formData.append('notes', notes);
 
     fetch('/student/fees/pay', {
         method: 'POST',
@@ -488,9 +505,9 @@ function submitFeePayment(e) {
     .then(r => r.json())
     .then(data => {
         btn.disabled = false;
-        btn.innerHTML = 'Confirm & Pay &rarr;';
+        btn.innerHTML = 'Submit for Verification &rarr;';
         if (!data.success) {
-            alert(data.message || 'Payment failed.');
+            alert(data.message || 'Submission failed.');
             return;
         }
         closePaymentModal();
@@ -501,8 +518,8 @@ function submitFeePayment(e) {
     })
     .catch(() => {
         btn.disabled = false;
-        btn.innerHTML = 'Confirm & Pay &rarr;';
-        alert('Network error processing payment.');
+        btn.innerHTML = 'Submit for Verification &rarr;';
+        alert('Network error submitting payment.');
     });
 }
 

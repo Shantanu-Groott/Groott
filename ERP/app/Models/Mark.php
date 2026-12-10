@@ -30,10 +30,13 @@ class Mark
     {
         $db = Database::getConnection();
         $stmt = $db->prepare("
-            SELECT m.*, e.name as exam_name, e.exam_date, s.name as subject_name, s.code as subject_code
+            SELECT m.*, e.name as exam_name, e.exam_date,
+                   s.name as subject_name, s.code as subject_code,
+                   d.name as department_name
             FROM marks m
             JOIN exams e ON m.exam_id = e.id
             JOIN subjects s ON m.subject_id = s.id
+            LEFT JOIN departments d ON s.department_id = d.id
             WHERE m.student_id = :student_id
             ORDER BY e.exam_date DESC, s.code ASC
         ");

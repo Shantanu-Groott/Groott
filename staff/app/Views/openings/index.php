@@ -103,3 +103,49 @@ use App\Core\View;
     <?php endif; ?>
   </div>
 </div>
+
+<div class="card">
+  <div class="card-head">
+    <div>
+      <h2>Student Applications</h2>
+      <p class="hint"><?= count($applications ?? []) ?> application(s) submitted.</p>
+    </div>
+  </div>
+  <?php if (empty($applications)): ?>
+    <div class="empty">No student applications submitted yet.</div>
+  <?php else: ?>
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr><th>Student</th><th>Opening</th><th>Email / Portfolio</th><th>Status</th><?php if ($canManage): ?><th class="right">Decision</th><?php endif; ?></tr>
+        </thead>
+        <tbody>
+          <?php foreach ($applications as $app): ?>
+            <tr>
+              <td><div class="cell-title"><?= h($app['student_name']) ?></div><div class="cell-sub mono"><?= h($app['roll_no']) ?></div></td>
+              <td><div><?= h($app['opening_title']) ?></div><div class="cell-sub"><?= h($app['company_name']) ?></div></td>
+              <td>
+                <div class="mono"><?= h($app['applicant_email']) ?></div>
+                <?php if (!empty($app['portfolio_url'])): ?><div class="cell-sub"><a href="<?= h($app['portfolio_url']) ?>" target="_blank" rel="noopener noreferrer">Portfolio ↗</a></div><?php endif; ?>
+              </td>
+              <td><span class="badge"><?= h($app['status']) ?></span></td>
+              <?php if ($canManage): ?>
+                <td class="right">
+                  <form method="post" action="<?= h(View::url('/openings/applications/' . (int)$app['id'] . '/status')) ?>" style="display:inline-flex;gap:6px;">
+                    <?= csrf_field() ?>
+                    <select class="input" name="status" style="width:auto;padding:4px 8px;">
+                      <?php foreach (['submitted', 'shortlisted', 'rejected', 'withdrawn'] as $st): ?>
+                        <option value="<?= h($st) ?>" <?= $app['status'] === $st ? 'selected' : '' ?>><?= h(ucfirst($st)) ?></option>
+                      <?php endforeach; ?>
+                    </select>
+                    <button type="submit" class="btn btn-primary" style="padding:4px 10px;font-size:12px;">Save</button>
+                  </form>
+                </td>
+              <?php endif; ?>
+            </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php endif; ?>
+</div>

@@ -25,6 +25,24 @@ use App\Core\View;
             <span>Title</span>
             <input class="input" type="text" name="title" required placeholder="Cybersecurity">
           </label>
+          <div class="form-grid">
+            <label class="field">
+              <span>Level</span>
+              <input class="input" type="text" name="level" placeholder="Intermediate">
+            </label>
+            <label class="field">
+              <span>Duration (Weeks)</span>
+              <input class="input" type="number" name="duration_weeks" value="12" min="0">
+            </label>
+            <label class="field">
+              <span>Instructor</span>
+              <input class="input" type="text" name="instructor_name" placeholder="Faculty Lead">
+            </label>
+            <label class="field">
+              <span>Batch Timing</span>
+              <input class="input" type="text" name="batch_timing" placeholder="Mon-Fri · 7 PM">
+            </label>
+          </div>
           <label class="field">
             <span>Description</span>
             <textarea class="input" name="description"></textarea>

@@ -7,24 +7,10 @@
 define('APP_START', microtime(true));
 define('ROOT_PATH', dirname(__DIR__));
 
-// Load .env variables if present
-if (file_exists(ROOT_PATH . '/.env')) {
-    $lines = file(ROOT_PATH . '/.env', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    foreach ($lines as $line) {
-        $line = trim($line);
-        if ($line === '' || str_starts_with($line, '#')) {
-            continue;
-        }
-        if (str_contains($line, '=')) {
-            [$k, $v] = explode('=', $line, 2);
-            $k = trim($k);
-            $v = trim($v, " \t\n\r\0\x0B\"'");
-            putenv("{$k}={$v}");
-            $_ENV[$k] = $v;
-            $_SERVER[$k] = $v;
-        }
-    }
-}
+require_once ROOT_PATH . '/app/Core/Env.php';
+\App\Core\Env::load(ROOT_PATH . '/.env');
+
+date_default_timezone_set(getenv('APP_TIMEZONE') ?: 'Asia/Kolkata');
 
 // Register PSR-4 Autoloader (Native fallback if Composer vendor/autoload isn't run yet)
 if (file_exists(ROOT_PATH . '/vendor/autoload.php')) {
@@ -48,7 +34,8 @@ if (file_exists(ROOT_PATH . '/vendor/autoload.php')) {
     });
 }
 
-// Start Session handling
+// Apply security headers & start DB-backed session handling
+\App\Core\SecurityHeaders::apply();
 \App\Core\Session::start();
 
 // Initialize HTTP Context & Routing
