@@ -65,6 +65,10 @@ $router->get('/student/assignments', [StudentAssignment::class, 'index'], [
     AuthMiddleware::class,
 ]);
 
+$router->get('/student/assignments/file', [StudentAssignment::class, 'downloadFile'], [
+    AuthMiddleware::class,
+]);
+
 $router->post('/student/assignments/submit', [StudentAssignment::class, 'submit'], [
     AuthMiddleware::class,
     CsrfMiddleware::class,

@@ -16,6 +16,13 @@ use App\Services\AuditService;
 
 class AssignmentController
 {
+    private const MAX_UPLOAD_BYTES = 15728640; // 15 MB
+    private const ALLOWED_EXTENSIONS = [
+        'pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx',
+        'zip', 'tar', 'gz', 'txt', 'md', 'csv', 'json',
+        'png', 'jpg', 'jpeg', 'webp', 'py', 'html', 'sql',
+    ];
+
     public function index(Request $request, Response $response): void
     {
         $userId = (int)Session::get('user_id');
@@ -107,6 +114,18 @@ class AssignmentController
                     $subAtFormatted = $stTs ? date('M d, Y · g:i A', $stTs) : (string)$sub['submitted_at'];
                 }
 
+                $modeRaw = $a['submission_mode'] ?? $a['submission_type'] ?? $a['answer_type'] ?? $a['allowed_submission_types'] ?? 'both';
+                $submissionMode = self::normalizeSubmissionMode((string)$modeRaw);
+
+                $instructions = trim((string)($a['instructions'] ?? ''));
+                $questionText = trim((string)($a['question_text'] ?? $a['question'] ?? $a['prompt'] ?? ''));
+                if ($questionText === '') {
+                    $questionText = $instructions !== '' ? $instructions : 'Refer to the module materials and submit your completed assignment work.';
+                }
+
+                $fileName = trim((string)($sub['file_name'] ?? ''));
+                $hasStoredFile = ($fileName !== '' && $this->resolveStoredFilePath($studentId, $aId, $fileName) !== null);
+
                 $courseOptions[$code] = $courseName;
 
                 $assignments[] = [
@@ -115,7 +134,10 @@ class AssignmentController
                     'course_code'           => $code,
                     'course_name'           => $courseName,
                     'module_title'          => (string)($a['module_title'] ?? 'Coursework'),
-                    'instructions'          => (string)($a['instructions'] ?? ''),
+                    'instructions'          => $instructions,
+                    'question_text'         => $questionText,
+                    'submission_mode'       => $submissionMode,
+                    'submission_mode_label' => self::submissionModeLabel($submissionMode),
                     'due_date'              => $dueRaw,
                     'due_ts'                => $dueTs ? (int)$dueTs : PHP_INT_MAX,
                     'due_formatted'         => $dueFormatted,
@@ -123,6 +145,8 @@ class AssignmentController
                     'max_score'             => $maxScore,
                     'status'                => $rawStatus,
                     'github_url'            => (string)($sub['github_url'] ?? ''),
+                    'file_name'             => $fileName,
+                    'file_download_url'     => $hasStoredFile ? ('/student/assignments/file?assignment_id=' . urlencode($aId)) : '',
                     'comments'              => (string)($sub['comments'] ?? ''),
                     'score'                 => isset($sub['score']) && $sub['score'] !== null ? (int)$sub['score'] : null,
                     'grade'                 => (string)($sub['grade'] ?? ''),
@@ -145,7 +169,7 @@ class AssignmentController
         View::render('student.assignments', [
             'title'             => 'Assignments - Kalavanta Edutech',
             'headerTitle'       => 'Assignments',
-            'headerSubtitle'    => 'Track coursework deadlines, submit work, and review feedback',
+            'headerSubtitle'    => 'Track coursework deadlines, inspect questions, and submit your answers',
             'headerIcon'        => '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 14l2 2 4-4"/></svg>',
             'searchPlaceholder' => 'Search assignments...',
             'student'           => $student,
@@ -178,15 +202,10 @@ class AssignmentController
         $assignmentId = trim((string)$request->input('assignment_id', ''));
         $githubRaw = trim((string)$request->input('github_url', ''));
         $comments = trim((string)$request->input('comments', ''));
+        $uploadedFile = $request->file('submission_file');
 
-        if ($assignmentId === '' || ($githubRaw === '' && $comments === '')) {
-            $response->json(['success' => false, 'message' => 'Provide a repository/submission URL or submission notes.'], 422);
-            return;
-        }
-
-        $githubUrl = Validator::safeHttpUrl($githubRaw);
-        if ($githubRaw !== '' && $githubUrl === null) {
-            $response->json(['success' => false, 'message' => 'Submission URL must be a valid http:// or https:// link.'], 422);
+        if ($assignmentId === '') {
+            $response->json(['success' => false, 'message' => 'Invalid assignment identifier.'], 422);
             return;
         }
 
@@ -197,7 +216,7 @@ class AssignmentController
         }
 
         $aStmt = $cdb->prepare(
-            "SELECT a.id, a.title, c.code AS course_code
+            "SELECT a.*, c.code AS course_code
              FROM assignments a
              JOIN curricula c ON c.id = a.course_id
              WHERE a.id = :id AND a.status = 'published'
@@ -223,34 +242,81 @@ class AssignmentController
             return;
         }
 
-        $existingStmt = $db->prepare('SELECT id, status FROM assessment_submissions WHERE assignment_id = :aid AND student_id = :sid LIMIT 1');
+        $existingStmt = $db->prepare('SELECT * FROM assessment_submissions WHERE assignment_id = :aid AND student_id = :sid LIMIT 1');
         $existingStmt->execute(['aid' => $assignmentId, 'sid' => (string)$studentId]);
         $existing = $existingStmt->fetch();
 
-        if ($existing) {
-            if (($existing['status'] ?? '') === 'graded') {
-                $response->json(['success' => false, 'message' => 'This assignment has already been graded.'], 409);
+        if ($existing && ($existing['status'] ?? '') === 'graded') {
+            $response->json(['success' => false, 'message' => 'This assignment has already been graded.'], 409);
+            return;
+        }
+
+        $modeRaw = $assignment['submission_mode'] ?? $assignment['submission_type'] ?? $assignment['answer_type'] ?? $assignment['allowed_submission_types'] ?? 'both';
+        $mode = self::normalizeSubmissionMode((string)$modeRaw);
+
+        $githubUrl = Validator::safeHttpUrl($githubRaw);
+        if ($githubRaw !== '' && $githubUrl === null) {
+            $response->json(['success' => false, 'message' => 'Submission URL must be a valid http:// or https:// link.'], 422);
+            return;
+        }
+        if ($mode === 'file') {
+            $githubUrl = null;
+        }
+
+        $hasNewFile = is_array($uploadedFile) && isset($uploadedFile['error']) && (int)$uploadedFile['error'] !== UPLOAD_ERR_NO_FILE;
+        $storedFileName = $existing ? (string)($existing['file_name'] ?? '') : '';
+
+        if ($hasNewFile) {
+            if ($mode === 'link') {
+                $response->json(['success' => false, 'message' => 'This assignment accepts only a submission link.'], 422);
                 return;
             }
+            $saved = $this->handleUploadedFile($studentId, $assignmentId, $uploadedFile);
+            if (!$saved['ok']) {
+                $response->json(['success' => false, 'message' => $saved['error']], 422);
+                return;
+            }
+            $storedFileName = $saved['file_name'];
+        }
+
+        $finalLink = ($mode === 'file') ? null : ($githubUrl ?: null);
+        $finalFile = ($mode === 'link') ? null : ($storedFileName !== '' ? $storedFileName : null);
+
+        if ($mode === 'link' && $finalLink === null) {
+            $response->json(['success' => false, 'message' => 'Please enter a valid http:// or https:// submission link.'], 422);
+            return;
+        }
+        if ($mode === 'file' && $finalFile === null) {
+            $response->json(['success' => false, 'message' => 'Please upload your assignment file.'], 422);
+            return;
+        }
+        if ($mode === 'both' && $finalLink === null && $finalFile === null && $comments === '') {
+            $response->json(['success' => false, 'message' => 'Please provide a submission link, upload a file, or enter answer remarks.'], 422);
+            return;
+        }
+
+        if ($existing) {
             $db->prepare(
                 "UPDATE assessment_submissions
-                 SET github_url = :url, comments = :comm, submitted_at = UTC_TIMESTAMP(), status = 'submitted'
+                 SET github_url = :url, file_name = :fname, comments = :comm, submitted_at = UTC_TIMESTAMP(), status = 'submitted'
                  WHERE id = :id"
             )->execute([
-                'url'  => $githubUrl !== '' ? mb_substr((string)$githubUrl, 0, 512) : null,
-                'comm' => $comments !== '' ? $comments : null,
-                'id'   => (int)$existing['id'],
+                'url'   => $finalLink !== null ? mb_substr($finalLink, 0, 512) : null,
+                'fname' => $finalFile !== null ? mb_substr($finalFile, 0, 255) : null,
+                'comm'  => $comments !== '' ? $comments : null,
+                'id'    => (int)$existing['id'],
             ]);
             $subId = (int)$existing['id'];
         } else {
             $db->prepare(
-                "INSERT INTO assessment_submissions (assignment_id, student_id, github_url, comments, submitted_at, status)
-                 VALUES (:aid, :sid, :url, :comm, UTC_TIMESTAMP(), 'submitted')"
+                "INSERT INTO assessment_submissions (assignment_id, student_id, file_name, github_url, comments, submitted_at, status)
+                 VALUES (:aid, :sid, :fname, :url, :comm, UTC_TIMESTAMP(), 'submitted')"
             )->execute([
-                'aid'  => $assignmentId,
-                'sid'  => (string)$studentId,
-                'url'  => $githubUrl !== '' ? mb_substr((string)$githubUrl, 0, 512) : null,
-                'comm' => $comments !== '' ? $comments : null,
+                'aid'   => $assignmentId,
+                'sid'   => (string)$studentId,
+                'fname' => $finalFile !== null ? mb_substr($finalFile, 0, 255) : null,
+                'url'   => $finalLink !== null ? mb_substr($finalLink, 0, 512) : null,
+                'comm'  => $comments !== '' ? $comments : null,
             ]);
             $subId = (int)$db->lastInsertId();
         }
@@ -263,5 +329,123 @@ class AssignmentController
             'submission_id' => $subId,
             'status'        => 'submitted',
         ]);
+    }
+
+    public function downloadFile(Request $request, Response $response): void
+    {
+        $userId = (int)Session::get('user_id');
+        $student = Student::findByUserId($userId);
+        if (!$student) {
+            $response->setStatusCode(403);
+            echo 'Access denied.';
+            return;
+        }
+
+        $studentId = (int)$student['id'];
+        $assignmentId = trim((string)$request->input('assignment_id', ''));
+        if ($assignmentId === '') {
+            $response->setStatusCode(400);
+            echo 'Missing assignment reference.';
+            return;
+        }
+
+        $db = Database::getConnection();
+        $stmt = $db->prepare('SELECT file_name FROM assessment_submissions WHERE assignment_id = :aid AND student_id = :sid LIMIT 1');
+        $stmt->execute(['aid' => $assignmentId, 'sid' => (string)$studentId]);
+        $row = $stmt->fetch();
+        $fileName = trim((string)($row['file_name'] ?? ''));
+
+        $path = $fileName !== '' ? $this->resolveStoredFilePath($studentId, $assignmentId, $fileName) : null;
+        if ($path === null || !is_file($path)) {
+            $response->setStatusCode(404);
+            echo 'Uploaded file not found.';
+            return;
+        }
+
+        $safeDownloadName = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($fileName));
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . $safeDownloadName . '"');
+        header('Content-Length: ' . (string)filesize($path));
+        header('X-Content-Type-Options: nosniff');
+        readfile($path);
+    }
+
+    private function handleUploadedFile(int $studentId, string $assignmentId, array $file): array
+    {
+        $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+        if ($err !== UPLOAD_ERR_OK) {
+            return ['ok' => false, 'error' => 'File upload failed (error code ' . $err . ').'];
+        }
+
+        $size = (int)($file['size'] ?? 0);
+        if ($size <= 0 || $size > self::MAX_UPLOAD_BYTES) {
+            return ['ok' => false, 'error' => 'Uploaded file must be between 1 byte and 15 MB.'];
+        }
+
+        $origName = basename((string)($file['name'] ?? 'submission'));
+        $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+        if ($ext === '' || !in_array($ext, self::ALLOWED_EXTENSIONS, true)) {
+            return ['ok' => false, 'error' => 'Unsupported file type. Allowed: ' . implode(', ', self::ALLOWED_EXTENSIONS) . '.'];
+        }
+
+        $safeBase = preg_replace('/[^A-Za-z0-9._-]/', '_', pathinfo($origName, PATHINFO_FILENAME));
+        $safeBase = trim((string)$safeBase, '._-');
+        if ($safeBase === '') {
+            $safeBase = 'assignment_work';
+        }
+        $finalName = mb_substr($safeBase, 0, 180) . '.' . $ext;
+
+        $dir = $this->uploadDirFor($studentId, $assignmentId);
+        if (!is_dir($dir) && !mkdir($dir, 0755, true) && !is_dir($dir)) {
+            return ['ok' => false, 'error' => 'Unable to initialize assignment upload directory.'];
+        }
+
+        // Remove previous uploaded file(s) for this student + assignment before saving new one
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $oldFile) {
+            if (is_file($oldFile)) {
+                @unlink($oldFile);
+            }
+        }
+
+        $dest = $dir . DIRECTORY_SEPARATOR . $finalName;
+        if (!move_uploaded_file((string)$file['tmp_name'], $dest)) {
+            return ['ok' => false, 'error' => 'Failed to save uploaded file cleanly.'];
+        }
+
+        return ['ok' => true, 'file_name' => $finalName];
+    }
+
+    private function uploadDirFor(int $studentId, string $assignmentId): string
+    {
+        $safeAssign = preg_replace('/[^A-Za-z0-9_-]/', '_', $assignmentId);
+        return ROOT_PATH . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'assignments' . DIRECTORY_SEPARATOR . $studentId . DIRECTORY_SEPARATOR . $safeAssign;
+    }
+
+    private function resolveStoredFilePath(int $studentId, string $assignmentId, string $fileName): ?string
+    {
+        $dir = $this->uploadDirFor($studentId, $assignmentId);
+        $candidate = $dir . DIRECTORY_SEPARATOR . basename($fileName);
+        return is_file($candidate) ? $candidate : null;
+    }
+
+    public static function normalizeSubmissionMode(string $raw): string
+    {
+        $norm = strtolower(trim($raw));
+        if (in_array($norm, ['link', 'url', 'github', 'link_only', 'url_only'], true)) {
+            return 'link';
+        }
+        if (in_array($norm, ['file', 'upload', 'file_only', 'upload_only', 'document'], true)) {
+            return 'file';
+        }
+        return 'both';
+    }
+
+    public static function submissionModeLabel(string $mode): string
+    {
+        return match ($mode) {
+            'link'  => 'Link Only',
+            'file'  => 'File Upload Only',
+            default => 'Link & File Upload',
+        };
     }
 }
