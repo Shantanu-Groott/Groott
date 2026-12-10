@@ -35,7 +35,16 @@ class CourseController
         $allTracks = $data['allTracks'];
         $enrolledCourses = $data['enrolledCourses'];
 
-        $defaultTrack = $enrolledCourses[0] ?? ($allTracks[0]['code'] ?? '');
+        $defaultTrack = '';
+        foreach ($allTracks as $tr) {
+            if (!empty($tr['is_enrolled'])) {
+                $defaultTrack = (string)$tr['code'];
+                break;
+            }
+        }
+        if ($defaultTrack === '') {
+            $defaultTrack = (string)($allTracks[0]['code'] ?? ($enrolledCourses[0] ?? ''));
+        }
         $track = strtoupper(trim((string)$request->input('course', $request->input('track', $defaultTrack))));
         $activeCode = isset($data['tracksByCode'][$track]) ? $track : $defaultTrack;
 
@@ -56,6 +65,7 @@ class CourseController
             'enrolledCourses'      => $enrolledCourses,
             'selectedTrack'        => $activeCode,
             'initialView'          => $initialView,
+            'contentError'         => !ContentCatalog::isAvailable(),
             'overallProgress'      => $data['overallProgress'],
             'enrolledCoursesCount' => $data['enrolledCount'],
             'completedLabsCount'   => $data['completedLessonsTotal'],
@@ -78,7 +88,16 @@ class CourseController
         $studentId = (int)$student['id'];
 
         $data = $this->loadTracksForStudent($studentId);
-        $defaultCode = $data['enrolledCourses'][0] ?? ($data['allTracks'][0]['code'] ?? '');
+        $defaultCode = '';
+        foreach ($data['allTracks'] as $tr) {
+            if (!empty($tr['is_enrolled'])) {
+                $defaultCode = (string)$tr['code'];
+                break;
+            }
+        }
+        if ($defaultCode === '') {
+            $defaultCode = (string)($data['allTracks'][0]['code'] ?? ($data['enrolledCourses'][0] ?? ''));
+        }
         $courseCode = strtoupper(trim((string)$request->input('course', $request->input('track', $defaultCode))));
         $moduleNum = (int)$request->input('module', 1);
         $lessonCode = trim((string)$request->input('lesson', ''));

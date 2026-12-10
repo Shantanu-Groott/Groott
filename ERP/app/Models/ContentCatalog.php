@@ -12,6 +12,12 @@ use PDO;
 class ContentCatalog
 {
     private static ?array $settingsCache = null;
+    private static bool $contentAvailable = true;
+
+    public static function isAvailable(): bool
+    {
+        return self::$contentAvailable;
+    }
 
     /**
      * Fetch published curricula along with modules, lessons, and assignments from `groott_o1_content`.
@@ -21,8 +27,10 @@ class ContentCatalog
     {
         $cdb = Database::getContentConnection();
         if (!$cdb) {
+            self::$contentAvailable = false;
             return [];
         }
+        self::$contentAvailable = true;
 
         try {
             $curricula = $cdb->query("

@@ -157,13 +157,22 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                             </div>
 
                             <div style="min-width: 0;">
-                                <div style="display: flex; align-items: center; gap: 8px;">
+                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                                     <h4 class="course-title-text" style="font-size: 0.96rem; font-weight: 700; color: #183324; margin: 0; line-height: 1.25;">
                                         <?= htmlspecialchars($t['name']) ?>
                                     </h4>
                                     <span style="font-size: 0.7rem; font-weight: 700; color: #5a7061; background: #eaf1eb; padding: 1px 6px; border-radius: 6px;">
                                         <?= htmlspecialchars($code) ?>
                                     </span>
+                                    <?php if (!empty($t['modules'])): ?>
+                                        <?php
+                                            $mCnt = count($t['modules']);
+                                            $lCnt = array_sum(array_map(static fn(array $m): int => count($m['lessons'] ?? []), $t['modules']));
+                                        ?>
+                                        <span style="font-size: 0.68rem; font-weight: 700; color: #1c4b32; background: #d7e8db; padding: 1px 7px; border-radius: 999px;">
+                                            <?= $mCnt ?> Module<?= $mCnt === 1 ? '' : 's' ?> &middot; <?= $lCnt ?> Lessons
+                                        </span>
+                                    <?php endif; ?>
                                 </div>
                                 <p class="course-subtitle-text" style="font-size: 0.8rem; color: #627467; margin: 3px 0 0 0; line-height: 1.3;">
                                     <?= htmlspecialchars($t['subtitle']) ?>
@@ -573,7 +582,10 @@ function render2x2ModulesGrid(course) {
     const modules = course.modules || [];
 
     if (modules.length === 0) {
-        container.innerHTML = '<div style="grid-column: 1 / -1; background: #ffffff; border: 1px dashed #d1ded4; border-radius: 18px; padding: 36px 24px; text-align: center; color: #627467;">Syllabus modules have not been published for this course yet.</div>';
+        const emptyMsg = <?= !empty($contentError) ? 'true' : 'false' ?>
+            ? 'Unable to connect to the syllabus content database. Please verify Content DB configuration.'
+            : 'Syllabus modules have not been published for this course yet.';
+        container.innerHTML = `<div style="grid-column: 1 / -1; background: #ffffff; border: 1px dashed #d1ded4; border-radius: 18px; padding: 36px 24px; text-align: center; color: #627467;">${escapeHtml(emptyMsg)}</div>`;
         return;
     }
 
