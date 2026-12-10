@@ -707,6 +707,12 @@ function computeSplinePath(pts) {
     return path;
 }
 
+function escapeSvgText(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+    }[m]));
+}
+
 // Dynamically Render Performance Trend Chart (Spline, Area, Points, Values, and Bottom X-Axis Months)
 function renderTrendChart(period) {
     const rawData = window.__TREND_DATA__ || {};
@@ -718,7 +724,7 @@ function renderTrendChart(period) {
         if (pathLine) pathLine.setAttribute('d', '');
         if (pathArea) pathArea.setAttribute('d', '');
         if (group) {
-            group.innerHTML = '<text x="310" y="105" fill="#718576" font-size="12" font-weight="600" text-anchor="middle">No graded exams in this period yet</text>';
+            group.innerHTML = '<text x="324" y="105" fill="#718576" font-size="12" font-weight="600" text-anchor="middle">No graded exams in this period yet</text>';
         }
         return;
     }
@@ -730,24 +736,25 @@ function renderTrendChart(period) {
     const stepX = count > 1 ? (endX - startX) / (count - 1) : 0;
 
     const points = items.map((item, idx) => {
-        const x = startX + idx * stepX;
-        const y = 180 - (item.score / 100) * 160;
-        return { x, y, month: item.month, score: item.score };
+        const x = count === 1 ? (startX + endX) / 2 : startX + idx * stepX;
+        const clampedScore = Math.max(0, Math.min(100, Number(item.score) || 0));
+        const y = 180 - (clampedScore / 100) * 160;
+        return { x, y, month: item.month, score: clampedScore };
     });
 
-    const linePathD = computeSplinePath(points);
-    const areaPathD = linePathD + ` L ${points[points.length - 1].x.toFixed(1)} 180 L ${points[0].x.toFixed(1)} 180 Z`;
+    const linePathD = count === 1
+        ? `M ${(points[0].x - 60).toFixed(1)} ${points[0].y.toFixed(1)} L ${(points[0].x + 60).toFixed(1)} ${points[0].y.toFixed(1)}`
+        : computeSplinePath(points);
+    const areaPathD = count === 1
+        ? `${linePathD} L ${(points[0].x + 60).toFixed(1)} 180 L ${(points[0].x - 60).toFixed(1)} 180 Z`
+        : linePathD + ` L ${points[points.length - 1].x.toFixed(1)} 180 L ${points[0].x.toFixed(1)} 180 Z`;
 
-    const pathLine = document.getElementById('trendLinePath');
-    const pathArea = document.getElementById('trendAreaPath');
     if (pathLine) pathLine.setAttribute('d', linePathD);
     if (pathArea) pathArea.setAttribute('d', areaPathD);
-
-    const group = document.getElementById('trendDynamicGroup');
     if (!group) return;
 
     const scoreFontSize = isDense ? 8.5 : 11;
-    const monthFontSize = isDense ? 9.5 : (count <= 6 && items[0].month.includes('Term') ? 10 : 11);
+    const monthFontSize = isDense ? 9.5 : 11;
     const circleRadius = isDense ? 3.5 : 4.5;
     const circleStroke = isDense ? 2 : 2.5;
 
@@ -757,6 +764,7 @@ function renderTrendChart(period) {
         const x = p.x.toFixed(1);
         const y = p.y.toFixed(1);
         const scoreStr = Number(p.score).toFixed(1) + '%';
+        const safeMonth = escapeSvgText(p.month);
 
         if (isLast) {
             const badgeW = isDense ? 42 : 48;
@@ -771,7 +779,7 @@ function renderTrendChart(period) {
                     <rect x="${badgeX}" y="${badgeY}" width="${badgeW}" height="${badgeH}" rx="${badgeRx}" fill="#1c4b32"/>
                     <text x="${x}" y="${badgeTextY}" fill="#ffffff" font-size="${isDense ? 9 : 10}" font-weight="800" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">${scoreStr}</text>
                     <circle cx="${x}" cy="${y}" r="${isDense ? 4 : 5}" fill="#ffffff" stroke="#1c4b32" stroke-width="${isDense ? 2.5 : 3}"/>
-                    <text x="${x}" y="202" fill="#1c4b32" font-size="${monthFontSize}" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">${p.month}</text>
+                    <text x="${x}" y="202" fill="#1c4b32" font-size="${monthFontSize}" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">${safeMonth}</text>
                 </g>
             `;
         } else {
@@ -780,7 +788,7 @@ function renderTrendChart(period) {
                 <g class="trend-point">
                     <text x="${x}" y="${textY}" fill="#183324" font-size="${scoreFontSize}" font-weight="700" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">${scoreStr}</text>
                     <circle cx="${x}" cy="${y}" r="${circleRadius}" fill="#ffffff" stroke="#2d6a4f" stroke-width="${circleStroke}"/>
-                    <text x="${x}" y="202" fill="#718576" font-size="${monthFontSize}" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">${p.month}</text>
+                    <text x="${x}" y="202" fill="#718576" font-size="${monthFontSize}" font-weight="600" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif">${safeMonth}</text>
                 </g>
             `;
         }
@@ -806,13 +814,13 @@ document.addEventListener('DOMContentLoaded', function() {
 function openExamModal(data) {
     if (!data) return;
 
-    document.getElementById('modal-exam-code').textContent = data.subject_code || 'CYB301';
+    document.getElementById('modal-exam-code').textContent = data.subject_code || 'EXAM';
     document.getElementById('modal-exam-title').textContent = data.clean_name || data.exam_name || 'Assessment';
     document.getElementById('modal-score-num').textContent = parseFloat(data.score).toFixed(1) + '%';
-    document.getElementById('modal-grade-badge').textContent = 'Grade ' + (data.grade || 'A+');
-    document.getElementById('modal-exam-date').textContent = data.date || 'Apr 10, 2025';
-    document.getElementById('modal-exam-subject').textContent = data.subject || 'Cyber Security';
-    document.getElementById('modal-status-text').textContent = '● ' + (data.status || 'Excellent') + ' Performance';
+    document.getElementById('modal-grade-badge').textContent = 'Grade ' + (data.grade || '—');
+    document.getElementById('modal-exam-date').textContent = data.date || '—';
+    document.getElementById('modal-exam-subject').textContent = data.subject || 'Academic';
+    document.getElementById('modal-status-text').textContent = '● ' + (data.status || 'Graded') + ' Performance';
 
     const modal = document.getElementById('examDetailsModal');
     if (modal) modal.style.display = 'flex';
