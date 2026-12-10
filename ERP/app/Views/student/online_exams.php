@@ -110,13 +110,26 @@ $avgPct = $avgScorePct ?? null;
     <!-- ==================================================== -->
     <div style="background: #ffffff; border: 1px solid #e5ece6; border-radius: 22px; padding: 24px 28px; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);">
 
-        <!-- Filter Pills -->
+        <!-- Filter Pills & Sort Controls -->
         <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-bottom: 22px;">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <button type="button" class="exam-filter-pill active" data-filter="all" onclick="filterOnlineExams('all', this)">All</button>
                 <button type="button" class="exam-filter-pill" data-filter="available" onclick="filterOnlineExams('available', this)">Available</button>
                 <button type="button" class="exam-filter-pill" data-filter="upcoming" onclick="filterOnlineExams('upcoming', this)">Upcoming</button>
                 <button type="button" class="exam-filter-pill" data-filter="completed" onclick="filterOnlineExams('completed', this)">Completed</button>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="font-size: 0.84rem; color: #627467; font-weight: 500;">Sort by:</span>
+                <div style="position: relative; display: inline-block;">
+                    <select id="examSortSelect" onchange="sortOnlineExams(this.value)" style="appearance: none; -webkit-appearance: none; background: #ffffff; border: 1px solid #dbe5db; border-radius: 9999px; padding: 7px 32px 7px 14px; font-size: 0.83rem; font-weight: 600; color: #183324; cursor: pointer; outline: none;">
+                        <option value="start_asc">Date (Earliest)</option>
+                        <option value="start_desc">Date (Latest)</option>
+                        <option value="title_asc">Title (A–Z)</option>
+                        <option value="marks_desc">Total Marks (Highest)</option>
+                    </select>
+                    <span style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #627467; font-size: 0.7rem;">&#9660;</span>
+                </div>
             </div>
         </div>
 
@@ -158,13 +171,17 @@ $avgPct = $avgScorePct ?? null;
                             $badgeText = 'Available';
                         }
 
-                        $startsFormatted = !empty($ex['starts_at']) ? date('M d, Y', strtotime((string)$ex['starts_at'])) : 'Open';
+                        $startsTs = !empty($ex['starts_at']) ? (int)strtotime((string)$ex['starts_at']) : PHP_INT_MAX;
+                        $startsFormatted = !empty($ex['starts_at']) ? date('M d, Y', $startsTs) : 'Open';
                         $endsFormatted = !empty($ex['ends_at']) ? date('M d, Y', strtotime((string)$ex['ends_at'])) : 'Flexible';
                         $negMarks = (float)($ex['negative_marking'] ?? 0);
                         $searchBlob = strtolower(trim(($ex['title'] ?? '') . ' ' . ($ex['subject_code'] ?? '') . ' ' . ($ex['subject_name'] ?? '') . ' ' . ($ex['code'] ?? '')));
                     ?>
                     <div class="online-exam-card"
                          data-status="<?= htmlspecialchars($filterBucket) ?>"
+                         data-start="<?= $startsTs ?>"
+                         data-title="<?= htmlspecialchars(strtolower((string)($ex['title'] ?? ''))) ?>"
+                         data-marks="<?= (float)($ex['total_marks'] ?? 0) ?>"
                          data-search="<?= htmlspecialchars($searchBlob) ?>"
                          style="background: #ffffff; border: 1px solid #eef3ef; border-radius: 18px; padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; transition: border-color 0.2s ease, box-shadow 0.2s ease;">
 
@@ -291,6 +308,29 @@ function applyExamSearchAndFilter() {
     if (empty) {
         empty.style.display = (cards.length > 0 && visible === 0) ? 'block' : 'none';
     }
+}
+
+function sortOnlineExams(mode) {
+    const container = document.getElementById('onlineExamsListContainer');
+    if (!container) return;
+    const cards = Array.from(container.querySelectorAll('.online-exam-card'));
+    const empty = document.getElementById('examFilterEmptyState');
+
+    cards.sort((a, b) => {
+        if (mode === 'start_desc') {
+            return Number(b.getAttribute('data-start')) - Number(a.getAttribute('data-start'));
+        }
+        if (mode === 'title_asc') {
+            return (a.getAttribute('data-title') || '').localeCompare(b.getAttribute('data-title') || '');
+        }
+        if (mode === 'marks_desc') {
+            return Number(b.getAttribute('data-marks')) - Number(a.getAttribute('data-marks'));
+        }
+        return Number(a.getAttribute('data-start')) - Number(b.getAttribute('data-start'));
+    });
+
+    cards.forEach(card => container.appendChild(card));
+    if (empty) container.appendChild(empty);
 }
 
 document.addEventListener('DOMContentLoaded', function () {
