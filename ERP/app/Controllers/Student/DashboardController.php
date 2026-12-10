@@ -53,10 +53,13 @@ class DashboardController
         $lessonStmt = $db->prepare('SELECT subject_code, lesson_code, status, updated_at FROM student_lesson_progress WHERE student_id = :sid');
         $lessonStmt->execute(['sid' => $studentId]);
         $doneByCourse = [];
+        $lessonStatusMap = [];
         $lastUpdatedByCourse = [];
         $completedLessonsTotal = 0;
         foreach ($lessonStmt->fetchAll() as $lp) {
             $cc = strtoupper((string)$lp['subject_code']);
+            $lc = (string)$lp['lesson_code'];
+            $lessonStatusMap[$cc][$lc] = (string)$lp['status'];
             if ($lp['status'] === 'completed') {
                 $doneByCourse[$cc] = ($doneByCourse[$cc] ?? 0) + 1;
                 $completedLessonsTotal++;
@@ -77,13 +80,57 @@ class DashboardController
             $code = strtoupper((string)$row['code']);
             $cms = $cmsCurricula[$code] ?? null;
             $totalLessons = 0;
+            $upNext = null;
+
             if ($cms) {
-                foreach (($cms['modules'] ?? []) as $m) {
-                    $totalLessons += count($m['lessons'] ?? []);
+                $mods = $cms['modules'] ?? [];
+                foreach ($mods as $mIdx => $m) {
+                    $modNum = (int)($m['display_order'] ?: ($mIdx + 1));
+                    $modLessons = $m['lessons'] ?? [];
+                    foreach ($modLessons as $lIdx => $l) {
+                        $totalLessons++;
+                        $lCode = (string)$l['id'];
+                        $st = $lessonStatusMap[$code][$lCode] ?? 'not_started';
+                        if ($upNext === null && $st !== 'completed') {
+                            $rawTitle = (string)($l['title'] ?? $m['title'] ?? 'Next Lesson');
+                            $cleanTitle = preg_replace('/^Week\s+\d+\s*[·\-:]\s*Day\s+\d+\s*:\s*/i', '', $rawTitle) ?: $rawTitle;
+                            $upNext = [
+                                'title'      => $cleanTitle,
+                                'module_num' => $modNum,
+                                'lesson_num' => $lIdx + 1,
+                                'duration'   => (string)($l['duration'] ?: '2 hours'),
+                                'url'        => '/student/curriculum/module?course=' . rawurlencode($code) . '&module=' . $modNum . '&lesson=' . rawurlencode($lCode),
+                            ];
+                        }
+                    }
+                }
+                if ($upNext === null && !empty($mods)) {
+                    $lastMod = end($mods);
+                    $lastModNum = (int)($lastMod['display_order'] ?: count($mods));
+                    $upNext = [
+                        'title'      => 'All Lessons Completed',
+                        'module_num' => $lastModNum,
+                        'lesson_num' => count($lastMod['lessons'] ?? []),
+                        'duration'   => 'Completed',
+                        'url'        => '/student/curriculum/module?course=' . rawurlencode($code) . '&module=' . $lastModNum,
+                    ];
                 }
             }
+
+            if ($upNext === null) {
+                $upNext = [
+                    'title'      => (string)$row['name'],
+                    'module_num' => 1,
+                    'lesson_num' => 1,
+                    'duration'   => ($row['credits'] ?? 3) . ' Credits',
+                    'url'        => '/student/curriculum/module?course=' . rawurlencode($code) . '&module=1',
+                ];
+            }
+
             $done = $doneByCourse[$code] ?? 0;
             $pct = $totalLessons > 0 ? (int)round(($done / $totalLessons) * 100) : (int)$row['progress_pct'];
+            $lastAccessed = $lastUpdatedByCourse[$code] ?? $row['enrolled_at'];
+
             $enrolledCourses[] = [
                 'code'          => $code,
                 'name'          => $cms ? (string)$cms['title'] : (string)$row['name'],
@@ -91,8 +138,30 @@ class DashboardController
                 'done_lessons'  => $done,
                 'total_lessons' => $totalLessons,
                 'image'         => $imgCycle[$idx % count($imgCycle)],
-                'updated_at'    => $lastUpdatedByCourse[$code] ?? $row['enrolled_at'],
+                'updated_at'    => $lastAccessed,
+                'updated_ts'    => strtotime((string)$lastAccessed) ?: 0,
+                'is_cms'        => (bool)$cms,
+                'up_next'       => $upNext,
             ];
+        }
+
+        // Determine the single featured Active Course for "Continue Learning"
+        $activeCourse = null;
+        if (!empty($enrolledCourses)) {
+            $candidates = $enrolledCourses;
+            usort($candidates, static function (array $a, array $b): int {
+                // Prioritize CMS course / courses with activity, then most recently accessed
+                $cmsCmp = ($b['is_cms'] ? 1 : 0) <=> ($a['is_cms'] ? 1 : 0);
+                if ($cmsCmp !== 0) {
+                    return $cmsCmp;
+                }
+                $doneCmp = ($b['done_lessons'] > 0 ? 1 : 0) <=> ($a['done_lessons'] > 0 ? 1 : 0);
+                if ($doneCmp !== 0) {
+                    return $doneCmp;
+                }
+                return $b['updated_ts'] <=> $a['updated_ts'];
+            });
+            $activeCourse = $candidates[0];
         }
 
         // Batch & subject-scoped live or next upcoming session
@@ -144,6 +213,7 @@ class DashboardController
             'recentMarks'           => $recentMarks,
             'fees'                  => $fees,
             'enrolledCourses'       => $enrolledCourses,
+            'activeCourse'          => $activeCourse,
             'completedLessonsTotal' => $completedLessonsTotal,
             'activeLiveClass'       => $activeLiveClass,
             'nextLiveClass'         => $nextLiveClass,
