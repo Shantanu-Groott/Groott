@@ -118,10 +118,6 @@ $avgPct = $avgScorePct ?? null;
                 <button type="button" class="exam-filter-pill" data-filter="upcoming" onclick="filterOnlineExams('upcoming', this)">Upcoming</button>
                 <button type="button" class="exam-filter-pill" data-filter="completed" onclick="filterOnlineExams('completed', this)">Completed</button>
             </div>
-
-            <div style="font-size: 0.8rem; color: #627467; font-weight: 600;">
-                Clicking <strong style="color: #1c4b32;">View Exam</strong> opens exam details, rules &amp; launch window in a new tab.
-            </div>
         </div>
 
         <!-- Online Exams List -->
@@ -172,44 +168,34 @@ $avgPct = $avgScorePct ?? null;
                          data-search="<?= htmlspecialchars($searchBlob) ?>"
                          style="background: #ffffff; border: 1px solid #eef3ef; border-radius: 18px; padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; transition: border-color 0.2s ease, box-shadow 0.2s ease;">
 
-                        <!-- Left: Monitor Icon + Details -->
-                        <div style="display: flex; align-items: flex-start; gap: 18px; flex: 1; min-width: 280px;">
-                            <div style="width: 56px; height: 56px; min-width: 56px; border-radius: 15px; background: #eaf5ee; color: #2d6a4f; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px;">
-                                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <rect x="2" y="3" width="20" height="14" rx="2" />
-                                    <line x1="8" y1="21" x2="16" y2="21" />
-                                    <line x1="12" y1="17" x2="12" y2="21" />
-                                </svg>
+                        <!-- Left: Exam Details -->
+                        <div style="flex: 1; min-width: 280px;">
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                                <span style="background: #eaf5ee; color: #1c4b32; font-size: 0.74rem; font-weight: 800; padding: 3px 10px; border-radius: 999px;">
+                                    <?= htmlspecialchars((string)$ex['subject_code']) ?>
+                                </span>
+                                <span style="font-size: 0.8rem; font-weight: 600; color: #4f6657;">
+                                    <?= htmlspecialchars((string)$ex['subject_name']) ?>
+                                </span>
                             </div>
 
-                            <div style="flex: 1; min-width: 0;">
-                                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                                    <span style="background: #eaf5ee; color: #1c4b32; font-size: 0.74rem; font-weight: 800; padding: 3px 10px; border-radius: 999px;">
-                                        <?= htmlspecialchars((string)$ex['subject_code']) ?>
-                                    </span>
-                                    <span style="font-size: 0.8rem; font-weight: 600; color: #4f6657;">
-                                        <?= htmlspecialchars((string)$ex['subject_name']) ?>
-                                    </span>
-                                </div>
+                            <h3 style="font-size: 1.08rem; font-weight: 800; color: #183324; margin: 0 0 5px 0; line-height: 1.35;">
+                                <?= htmlspecialchars((string)$ex['title']) ?>
+                            </h3>
 
-                                <h3 style="font-size: 1.08rem; font-weight: 800; color: #183324; margin: 0 0 5px 0; line-height: 1.35;">
-                                    <?= htmlspecialchars((string)$ex['title']) ?>
-                                </h3>
+                            <?php if (!empty($ex['description'])): ?>
+                                <p style="font-size: 0.85rem; color: #5b7263; margin: 0 0 11px 0; line-height: 1.45;">
+                                    <?= htmlspecialchars((string)$ex['description']) ?>
+                                </p>
+                            <?php endif; ?>
 
-                                <?php if (!empty($ex['description'])): ?>
-                                    <p style="font-size: 0.85rem; color: #5b7263; margin: 0 0 11px 0; line-height: 1.45;">
-                                        <?= htmlspecialchars((string)$ex['description']) ?>
-                                    </p>
-                                <?php endif; ?>
-
-                                <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 16px; font-size: 0.8rem; color: #627467; font-weight: 600;">
-                                    <span>Duration: <strong style="color: #183324;"><?= (int)$ex['duration_minutes'] ?> mins</strong></span>
-                                    <span>Questions: <strong style="color: #183324;"><?= (int)$ex['question_count'] ?></strong></span>
-                                    <span>Total Marks: <strong style="color: #183324;"><?= number_format((float)$ex['total_marks'], 0) ?></strong></span>
-                                    <span>Passing: <strong style="color: #183324;"><?= number_format((float)$ex['passing_marks'], 0) ?></strong></span>
-                                    <span>Negative: <strong style="color: #183324;"><?= $negMarks > 0 ? ('-' . number_format($negMarks, 2)) : 'None' ?></strong></span>
-                                    <span>Window: <strong style="color: #183324;"><?= htmlspecialchars($startsFormatted) ?> – <?= htmlspecialchars($endsFormatted) ?></strong></span>
-                                </div>
+                            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 16px; font-size: 0.8rem; color: #627467; font-weight: 600;">
+                                <span>Duration: <strong style="color: #183324;"><?= (int)$ex['duration_minutes'] ?> mins</strong></span>
+                                <span>Questions: <strong style="color: #183324;"><?= (int)$ex['question_count'] ?></strong></span>
+                                <span>Total Marks: <strong style="color: #183324;"><?= number_format((float)$ex['total_marks'], 0) ?></strong></span>
+                                <span>Passing: <strong style="color: #183324;"><?= number_format((float)$ex['passing_marks'], 0) ?></strong></span>
+                                <span>Negative: <strong style="color: #183324;"><?= $negMarks > 0 ? ('-' . number_format($negMarks, 2)) : 'None' ?></strong></span>
+                                <span>Window: <strong style="color: #183324;"><?= htmlspecialchars($startsFormatted) ?> – <?= htmlspecialchars($endsFormatted) ?></strong></span>
                             </div>
                         </div>
 
