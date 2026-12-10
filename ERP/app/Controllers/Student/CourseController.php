@@ -8,7 +8,6 @@ use App\Core\Database;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
-use App\Core\Validator;
 use App\Core\View;
 use App\Models\ContentCatalog;
 use App\Models\Student;
@@ -188,18 +187,6 @@ class CourseController
             $lessonProgressMap[strtoupper((string)$lp['subject_code'])][$lp['lesson_code']] = $lp['status'];
         }
 
-        // Load student's assignment submissions keyed by assignment_id
-        $submissionMap = [];
-        try {
-            $subStmt = $db->prepare('SELECT * FROM assessment_submissions WHERE student_id = :sid');
-            $subStmt->execute(['sid' => (string)$studentId]);
-            foreach ($subStmt->fetchAll() as $sub) {
-                $submissionMap[(string)$sub['assignment_id']] = $sub;
-            }
-        } catch (\Throwable $e) {
-            error_log('CourseController submissions fetch failed: ' . $e->getMessage());
-        }
-
         $allTracks = [];
         $tracksByCode = [];
         $enrolledProgressSum = 0;
@@ -252,13 +239,6 @@ class CourseController
                 $courseStatus = 'not_enrolled';
             }
 
-            $assignments = [];
-            foreach (($cmsItem['assignments'] ?? []) as $a) {
-                $aId = (string)$a['id'];
-                $a['submission'] = $submissionMap[$aId] ?? null;
-                $assignments[] = $a;
-            }
-
             $subtitle = $cmsItem && !empty($cmsItem['description'])
                 ? mb_strimwidth((string)$cmsItem['description'], 0, 95, '...')
                 : ($s['department_name'] . ' · ' . (int)$s['credits'] . ' Credits');
@@ -281,7 +261,6 @@ class CourseController
                 'instructor_name'  => ($cmsItem['instructor_name'] ?? '') ?: ($s['instructor_name'] ?? 'Faculty Lead'),
                 'instructor_title' => ($cmsItem['instructor_title'] ?? '') ?: ($s['instructor_title'] ?? 'Instructor'),
                 'modules'          => $modules,
-                'assignments'      => $assignments,
             ];
             $allTracks[] = $trackItem;
             $tracksByCode[$c] = $trackItem;
@@ -446,111 +425,6 @@ class CourseController
             'lesson_code'     => $lessonCode,
             'lesson_status'   => $status,
             'course_progress' => $newPct,
-        ]);
-    }
-
-    public function submitAssignment(Request $request, Response $response): void
-    {
-        if (!Csrf::verify($request->input('_csrf'))) {
-            $response->json(['success' => false, 'message' => 'Security token expired.'], 419);
-            return;
-        }
-
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
-        if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
-            return;
-        }
-        $studentId = (int)$student['id'];
-
-        $assignmentId = trim((string)$request->input('assignment_id', ''));
-        $githubRaw = trim((string)$request->input('github_url', ''));
-        $comments = trim((string)$request->input('comments', ''));
-
-        if ($assignmentId === '' || ($githubRaw === '' && $comments === '')) {
-            $response->json(['success' => false, 'message' => 'Provide a repository/submission URL or submission notes.'], 422);
-            return;
-        }
-
-        $githubUrl = Validator::safeHttpUrl($githubRaw);
-        if ($githubRaw !== '' && $githubUrl === null) {
-            $response->json(['success' => false, 'message' => 'Submission URL must be a valid http:// or https:// link.'], 422);
-            return;
-        }
-
-        $cdb = Database::getContentConnection();
-        if (!$cdb) {
-            $response->json(['success' => false, 'message' => 'Content catalog unavailable.'], 503);
-            return;
-        }
-
-        $aStmt = $cdb->prepare(
-            "SELECT a.id, a.title, c.code AS course_code
-             FROM assignments a
-             JOIN curricula c ON c.id = a.course_id
-             WHERE a.id = :id AND a.status = 'published'
-             LIMIT 1"
-        );
-        $aStmt->execute(['id' => $assignmentId]);
-        $assignment = $aStmt->fetch();
-        if (!$assignment) {
-            $response->json(['success' => false, 'message' => 'Assignment not found or unpublished.'], 404);
-            return;
-        }
-
-        $db = Database::getConnection();
-        $enrStmt = $db->prepare(
-            "SELECT se.id FROM student_enrollments se
-             JOIN subjects s ON s.id = se.subject_id
-             WHERE se.student_id = :sid AND UPPER(s.code) = UPPER(:code) AND se.status != 'dropped'
-             LIMIT 1"
-        );
-        $enrStmt->execute(['sid' => $studentId, 'code' => (string)$assignment['course_code']]);
-        if (!$enrStmt->fetch()) {
-            $response->json(['success' => false, 'message' => 'You must be enrolled in this course to submit assignments.'], 403);
-            return;
-        }
-
-        $existingStmt = $db->prepare('SELECT id, status FROM assessment_submissions WHERE assignment_id = :aid AND student_id = :sid LIMIT 1');
-        $existingStmt->execute(['aid' => $assignmentId, 'sid' => (string)$studentId]);
-        $existing = $existingStmt->fetch();
-
-        if ($existing) {
-            if (($existing['status'] ?? '') === 'graded') {
-                $response->json(['success' => false, 'message' => 'This assignment has already been graded.'], 409);
-                return;
-            }
-            $db->prepare(
-                "UPDATE assessment_submissions
-                 SET github_url = :url, comments = :comm, submitted_at = UTC_TIMESTAMP(), status = 'submitted'
-                 WHERE id = :id"
-            )->execute([
-                'url'  => $githubUrl !== '' ? mb_substr((string)$githubUrl, 0, 512) : null,
-                'comm' => $comments !== '' ? $comments : null,
-                'id'   => (int)$existing['id'],
-            ]);
-            $subId = (int)$existing['id'];
-        } else {
-            $db->prepare(
-                "INSERT INTO assessment_submissions (assignment_id, student_id, github_url, comments, submitted_at, status)
-                 VALUES (:aid, :sid, :url, :comm, UTC_TIMESTAMP(), 'submitted')"
-            )->execute([
-                'aid'  => $assignmentId,
-                'sid'  => (string)$studentId,
-                'url'  => $githubUrl !== '' ? mb_substr((string)$githubUrl, 0, 512) : null,
-                'comm' => $comments !== '' ? $comments : null,
-            ]);
-            $subId = (int)$db->lastInsertId();
-        }
-
-        AuditService::log($userId, 'assignment.submitted', 'assessment_submission', $subId, ['assignment_id' => $assignmentId]);
-
-        $response->json([
-            'success'       => true,
-            'message'       => "Submitted \"{$assignment['title']}\" for faculty evaluation.",
-            'submission_id' => $subId,
-            'status'        => 'submitted',
         ]);
     }
 

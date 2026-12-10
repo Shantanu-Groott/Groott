@@ -1,6 +1,7 @@
 <?php
 
 use App\Controllers\AuthController;
+use App\Controllers\Student\AssignmentController as StudentAssignment;
 use App\Controllers\Student\AttendanceController as StudentAttendance;
 use App\Controllers\Student\CareerController as StudentCareer;
 use App\Controllers\Student\CertificateController as StudentCertificate;
@@ -60,6 +61,15 @@ $router->get('/student/exams', [StudentResult::class, 'index'], [
     AuthMiddleware::class,
 ]);
 
+$router->get('/student/assignments', [StudentAssignment::class, 'index'], [
+    AuthMiddleware::class,
+]);
+
+$router->post('/student/assignments/submit', [StudentAssignment::class, 'submit'], [
+    AuthMiddleware::class,
+    CsrfMiddleware::class,
+]);
+
 $router->get('/student/curriculum', [StudentCourse::class, 'index'], [
     AuthMiddleware::class,
 ]);
@@ -78,11 +88,6 @@ $router->post('/student/courses/buy', [StudentCourse::class, 'buy'], [
 ]);
 
 $router->post('/student/courses/lesson-status', [StudentCourse::class, 'updateLessonStatus'], [
-    AuthMiddleware::class,
-    CsrfMiddleware::class,
-]);
-
-$router->post('/student/assignments/submit', [StudentCourse::class, 'submitAssignment'], [
     AuthMiddleware::class,
     CsrfMiddleware::class,
 ]);

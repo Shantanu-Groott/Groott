@@ -259,17 +259,6 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
             <!-- Dynamically populated by render2x2ModulesGrid -->
         </div>
 
-        <!-- Course Assignments & Submissions Card -->
-        <div id="course-assignments-card" style="background: #ffffff; border: 1px solid #e5ece6; border-radius: 20px; padding: 22px 26px; box-shadow: 0 2px 8px rgba(0,0,0,0.02); display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #edf2ed;">
-                <div>
-                    <h3 style="font-size: 1.05rem; font-weight: 700; color: #183324; margin: 0;">Course Assignments &amp; Submissions</h3>
-                    <p style="font-size: 0.78rem; color: #627467; margin: 2px 0 0 0;">Submit your work URL or notes for faculty grading</p>
-                </div>
-            </div>
-            <div id="course-assignments-list" style="display: flex; flex-direction: column; gap: 14px;"></div>
-        </div>
-
     </div>
 
 </div>
@@ -560,7 +549,6 @@ function showModulesView(courseCode) {
     document.getElementById('mv-course-percent').textContent = prog + '%';
 
     render2x2ModulesGrid(course);
-    renderCourseAssignments(course);
 
     // Switch view containers
     document.getElementById('courses-view-container').style.display = 'none';
@@ -991,75 +979,6 @@ function launchVirtualLabDemo() {
     window.open(url, '_blank', 'noopener');
 }
 
-function renderCourseAssignments(course) {
-    const card = document.getElementById('course-assignments-card');
-    const list = document.getElementById('course-assignments-list');
-    if (!card || !list) return;
-    const assigns = course.assignments || [];
-    if (assigns.length === 0) {
-        card.style.display = 'none';
-        list.innerHTML = '';
-        return;
-    }
-    card.style.display = 'block';
-    list.innerHTML = '';
-
-    assigns.forEach(a => {
-        const sub = a.submission || null;
-        const st = sub ? sub.status : 'not_submitted';
-        const isGraded = st === 'graded';
-        const badgeBg = isGraded ? '#eaf5ee' : (st === 'submitted' ? '#e0f2fe' : '#fef3c7');
-        const badgeColor = isGraded ? '#1c4b32' : (st === 'submitted' ? '#0369a1' : '#92400e');
-        const badgeText = isGraded ? ('Graded: ' + (sub.score ?? '—') + '/' + (a.max_score || 100) + (sub.grade ? ' (' + sub.grade + ')' : '')) : (st === 'submitted' ? 'Submitted' : 'Pending');
-
-        const box = document.createElement('div');
-        box.style.cssText = 'border: 1px solid #edf2ed; border-radius: 14px; padding: 16px 18px; background: #fafcfa;';
-        box.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:8px;">
-                <div>
-                    <div style="font-size:0.74rem; color:#627467; font-weight:600;">${escapeHtml(a.module_title || 'Coursework')} ${a.due_date ? '· Due ' + escapeHtml(a.due_date) : ''} · Max ${Number(a.max_score || 100)} pts</div>
-                    <h4 style="font-size:0.95rem; font-weight:700; color:#183324; margin:2px 0 0 0;">${escapeHtml(a.title)}</h4>
-                </div>
-                <span style="font-size:0.74rem; font-weight:800; background:${badgeBg}; color:${badgeColor}; padding:4px 10px; border-radius:999px;">${escapeHtml(badgeText)}</span>
-            </div>
-            ${a.instructions ? `<p style="font-size:0.82rem; color:#435b4b; margin:0 0 10px 0; line-height:1.45;">${escapeHtml(a.instructions)}</p>` : ''}
-            ${isGraded && sub.feedback ? `<div style="font-size:0.8rem; color:#1c4b32; background:#eaf5ee; padding:8px 12px; border-radius:8px; margin-bottom:10px;"><strong>Faculty Feedback:</strong> ${escapeHtml(sub.feedback)}</div>` : ''}
-            ${!isGraded && course.is_enrolled ? `
-                <form onsubmit="submitCourseAssignment(event, '${escapeHtml(a.id)}')" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                    <input type="url" name="github_url" value="${escapeHtml(sub && sub.github_url ? sub.github_url : '')}" placeholder="https://github.com/..." style="flex:1; min-width:220px; padding:8px 12px; border:1px solid #d5e2d7; border-radius:8px; font-size:0.82rem;">
-                    <input type="text" name="comments" value="${escapeHtml(sub && sub.comments ? sub.comments : '')}" placeholder="Submission notes (optional)" style="flex:1; min-width:180px; padding:8px 12px; border:1px solid #d5e2d7; border-radius:8px; font-size:0.82rem;">
-                    <button type="submit" style="background:#1c4b32; color:#fff; border:none; border-radius:999px; padding:8px 18px; font-size:0.8rem; font-weight:700; cursor:pointer;">${sub ? 'Update Submission' : 'Submit'}</button>
-                </form>
-            ` : ''}
-        `;
-        list.appendChild(box);
-    });
-}
-
-function submitCourseAssignment(e, assignmentId) {
-    e.preventDefault();
-    const form = e.target;
-    const fd = new FormData(form);
-    fd.append('_csrf', window.__CSRF_TOKEN__);
-    fd.append('assignment_id', assignmentId);
-
-    fetch('/student/assignments/submit', {
-        method: 'POST',
-        headers: { 'Accept': 'application/json' },
-        body: fd
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (!data.success) {
-            alert(data.message || 'Submission failed.');
-            return;
-        }
-        alert(data.message || 'Assignment submitted.');
-        window.location.reload();
-    })
-    .catch(() => alert('Network error submitting assignment.'));
-}
-
 // ==========================================
 // INITIAL SETUP ON DOM LOAD
 // ==========================================
@@ -1076,7 +995,6 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('mv-course-progbar').style.width = prog + '%';
         document.getElementById('mv-course-percent').textContent = prog + '%';
         render2x2ModulesGrid(course);
-        renderCourseAssignments(course);
     }
 
     // Topbar live search integration
