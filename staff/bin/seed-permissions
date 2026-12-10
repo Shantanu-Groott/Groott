@@ -1,0 +1,85 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Auth\PermissionCatalog;
+use App\Core\Db;
+
+$pdo = Db::staff();
+$pdo->beginTransaction();
+
+try {
+    $roles = [
+        ['code' => 'admin',       'name' => 'Portal Administrator', 'description' => 'Unrestricted full portal access', 'is_super' => 1, 'is_system' => 1],
+        ['code' => 'faculty',     'name' => 'Teaching Faculty',     'description' => 'Scoped to active teaching assignments', 'is_super' => 0, 'is_system' => 1],
+        ['code' => 'coordinator', 'name' => 'Scoped Coordinator',   'description' => 'Custom policy-driven staff access', 'is_super' => 0, 'is_system' => 1],
+    ];
+
+    $roleStmt = $pdo->prepare(
+        'INSERT INTO staff_roles (code, name, description, is_super, is_system)
+         VALUES (:code, :name, :description, :is_super, :is_system)
+         ON DUPLICATE KEY UPDATE
+           name = VALUES(name),
+           description = VALUES(description),
+           is_super = VALUES(is_super),
+           is_system = VALUES(is_system)'
+    );
+    foreach ($roles as $r) {
+        $roleStmt->execute($r);
+    }
+
+    $permStmt = $pdo->prepare(
+        'INSERT INTO permissions (code, module, label, scope_dim, is_admin_only, sort_order)
+         VALUES (:code, :module, :label, :scope_dim, :is_admin_only, :sort_order)
+         ON DUPLICATE KEY UPDATE
+           module = VALUES(module),
+           label = VALUES(label),
+           scope_dim = VALUES(scope_dim),
+           is_admin_only = VALUES(is_admin_only),
+           sort_order = VALUES(sort_order)'
+    );
+    foreach (PermissionCatalog::all() as $perm) {
+        $permStmt->execute([
+            'code'          => $perm['code'],
+            'module'        => $perm['module'],
+            'label'         => $perm['label'],
+            'scope_dim'     => $perm['scope_dim'],
+            'is_admin_only' => $perm['is_admin_only'] ? 1 : 0,
+            'sort_order'    => $perm['sort_order'],
+        ]);
+    }
+
+    $permMap = [];
+    foreach ($pdo->query('SELECT id, code FROM permissions')->fetchAll() as $row) {
+        $permMap[(string)$row['code']] = (int)$row['id'];
+    }
+
+    $facultyRoleId = (int)$pdo->query("SELECT id FROM staff_roles WHERE code = 'faculty' LIMIT 1")->fetchColumn();
+    $pdo->prepare('DELETE FROM role_permissions WHERE role_id = :rid')->execute(['rid' => $facultyRoleId]);
+    $rpStmt = $pdo->prepare(
+        'INSERT INTO role_permissions (role_id, permission_id, scope_mode)
+         VALUES (:rid, :pid, :mode)'
+    );
+    $template = PermissionCatalog::facultyTemplate();
+    foreach ($template as $code => $mode) {
+        if (!isset($permMap[$code])) {
+            throw new \RuntimeException("Permission code [{$code}] missing in permissions table.");
+        }
+        $rpStmt->execute(['rid' => $facultyRoleId, 'pid' => $permMap[$code], 'mode' => $mode]);
+    }
+
+    $pdo->prepare(
+        "INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES ('attendance.edit_window_days', '7')"
+    )->execute();
+
+    $pdo->commit();
+    fwrite(STDOUT, 'Seeded ' . count($roles) . ' roles, ' . count(PermissionCatalog::all()) . ' permissions, and ' . count($template) . " faculty template mappings.\n");
+} catch (\Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    fwrite(STDERR, 'Seed failed: ' . $e->getMessage() . "\n");
+    exit(1);
+}

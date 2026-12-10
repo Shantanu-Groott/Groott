@@ -1,0 +1,78 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Auth\AuthService;
+use App\Core\Db;
+use App\Repositories\Staff\StaffUserRepository;
+
+$opts = getopt('', ['email::', 'password::', 'name::', 'code::', 'username::']);
+
+$ask = static function (string $prompt, bool $hidden = false): string {
+    fwrite(STDOUT, $prompt);
+    return trim((string)fgets(STDIN));
+};
+
+$email = strtolower(trim((string)($opts['email'] ?? '')));
+if ($email === '') {
+    $email = strtolower($ask('Admin email: '));
+}
+if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    fwrite(STDERR, "Invalid email address.\n");
+    exit(1);
+}
+
+$fullName = trim((string)($opts['name'] ?? ''));
+if ($fullName === '') {
+    $fullName = $ask('Full name: ');
+}
+if ($fullName === '') {
+    fwrite(STDERR, "Full name is required.\n");
+    exit(1);
+}
+
+$username = trim((string)($opts['username'] ?? ''));
+if ($username === '') {
+    $username = explode('@', $email)[0];
+}
+
+$staffCode = strtoupper(trim((string)($opts['code'] ?? '')));
+if ($staffCode === '') {
+    $staffCode = 'ADM-001';
+}
+
+$password = (string)($opts['password'] ?? '');
+if ($password === '') {
+    $password = $ask('Password (min 12 chars): ', true);
+}
+if (strlen($password) < 12) {
+    fwrite(STDERR, "Password must be at least 12 characters.\n");
+    exit(1);
+}
+
+$pdo = Db::staff();
+$adminRoleId = (int)$pdo->query("SELECT id FROM staff_roles WHERE code = 'admin' AND is_super = 1 LIMIT 1")->fetchColumn();
+if ($adminRoleId <= 0) {
+    fwrite(STDERR, "Super-admin role not found. Run `php bin/seed-permissions` first.\n");
+    exit(1);
+}
+
+$repo = new StaffUserRepository();
+$id = $repo->create([
+    'staff_code'           => $staffCode,
+    'email'                => $email,
+    'username'             => $username,
+    'password_hash'        => AuthService::hashPassword($password),
+    'full_name'            => $fullName,
+    'phone'                => '',
+    'role_id'              => $adminRoleId,
+    'status'               => 'active',
+    'must_change_password' => 0,
+    'created_by'           => null,
+    'designation'          => 'Portal Administrator',
+    'employment_type'      => 'full_time',
+]);
+
+fwrite(STDOUT, "Created super-admin #{$id} ({$email}, {$staffCode}).\n");

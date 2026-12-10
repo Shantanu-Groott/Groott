@@ -1,0 +1,9 @@
+/vendor/
+.env
+/assets
+/storage/logs/*
+/storage/uploads/*
+/storage/cache/*
+/storage/sessions/*
+.DS_Store
+Thumbs.db

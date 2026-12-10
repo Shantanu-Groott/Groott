@@ -1,0 +1,10 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Services\OutboxService;
+
+$res = (new OutboxService())->processPending(50);
+fwrite(STDOUT, "Outbox processed={$res['processed']} done={$res['done']} failed={$res['failed']}\n");

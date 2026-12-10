@@ -1,0 +1,339 @@
+<?php
+
+namespace App\Controllers\Student;
+
+use App\Core\Csrf;
+use App\Core\Request;
+use App\Core\Response;
+use App\Core\Session;
+use App\Core\View;
+use App\Models\Attendance;
+use App\Models\Mark;
+use App\Models\Student;
+use App\Models\User;
+use App\Core\Database;
+use App\Services\AuditService;
+
+class ProfileController
+{
+    /**
+     * Display the student profile page with database-backed profile information,
+     * academic credentials, metrics, achievement badges, and activity calendar.
+     */
+    public function index(Request $request, Response $response): void
+    {
+        $userId = (int)Session::get('user_id');
+        $student = Student::findByUserId($userId);
+        if (!$student) {
+            $student = Student::findById(1);
+        }
+        $user = User::findById((int)($student['user_id'] ?? $userId));
+
+        $studentDbId = (int)($student['id'] ?? 1);
+
+        // Fetch profile attributes directly from database
+        $fullName = $user['full_name'] ?? $student['name'] ?? Session::get('user_name', 'Student');
+        $email = $user['email'] ?? $student['email'] ?? '';
+        $phone = $user['phone'] ?? '';
+        $rollNo = $student['roll_no'] ?? '';
+        $studentId = 'KE-STU-' . str_pad((string)$studentDbId, 3, '0', STR_PAD_LEFT);
+        $trackEnrolled = $student['track_enrolled'] ?? 'Cyber Security';
+        $className = $student['class_name'] ?? '';
+        $division = $student['division'] ?? '';
+        $departmentName = $student['department_name'] ?? '';
+        $admittedOn = $student['admitted_on'] ?? '';
+        $dob = $student['dob'] ?? '';
+        $guardianName = $student['guardian_name'] ?? '';
+        $guardianPhone = $student['guardian_phone'] ?? '';
+
+        $bio = $student['bio'] ?? '';
+        $githubUrl = $student['github_url'] ?? '';
+        $linkedinUrl = $student['linkedin_url'] ?? '';
+
+        $db = Database::getConnection();
+
+        // Academic & Activity stats derived from DB
+        $attStats = Attendance::getStudentStats($studentDbId);
+        $marks = Mark::getByStudent($studentDbId);
+
+        $totalObt = 0.0;
+        $totalMax = 0.0;
+        foreach ($marks as $m) {
+            $totalObt += (float)$m['marks_obtained'];
+            $totalMax += (float)($m['max_marks'] ?: 100);
+        }
+        $avgPct = $totalMax > 0 ? ($totalObt / $totalMax) * 100 : 0.0;
+        $cgpa = $totalMax > 0 ? number_format(round($avgPct / 10, 2), 2) : '0.00';
+
+        $enrolledCount = 0;
+        $completedLessons = 0;
+        try {
+            $stmtEnr = $db->prepare("SELECT COUNT(*) FROM student_enrollments WHERE student_id = :sid");
+            $stmtEnr->execute(['sid' => $studentDbId]);
+            $enrolledCount = (int)$stmtEnr->fetchColumn();
+
+            $stmtLes = $db->prepare("SELECT COUNT(*) FROM student_lesson_progress WHERE student_id = :sid AND status = 'completed'");
+            $stmtLes->execute(['sid' => $studentDbId]);
+            $completedLessons = (int)$stmtLes->fetchColumn();
+        } catch (\Throwable $e) {
+            // Tables might not exist during isolated runs
+        }
+
+        // Real contribution history from DB (attendance, exams/marks, lesson progress, audit logs)
+        $activityData = $this->generateContributionHistory($db, $studentDbId, (int)($student['user_id'] ?? $userId));
+
+        $stats = [
+            'cgpa' => $cgpa,
+            'attendance_rate' => ($attStats['percentage'] ?? 0) . '%',
+            'completed_labs' => $completedLessons > 0 ? $completedLessons : count($marks),
+            'enrolled_courses' => $enrolledCount,
+            'study_hours' => ((int)($attStats['present'] ?? 0) * 2) + ($completedLessons * 3),
+            'total_contributions' => $activityData['total'],
+        ];
+
+        // Dynamic academic standing & earned badges based on DB thresholds
+        $badges = [];
+        if ((float)($attStats['percentage'] ?? 0) >= 75) {
+            $badges[] = [
+                'id' => 'attendance_regular',
+                'title' => 'Consistent Scholar',
+                'category' => 'Attendance',
+                'description' => 'Maintained ' . ($attStats['percentage'] ?? 0) . '% verified class attendance above the 75% threshold.',
+                'icon' => 'shield',
+                'earned_date' => date('M Y'),
+                'badge_color' => '#1c4b32',
+                'badge_bg' => '#d7e8db',
+                'status' => 'Verified Record',
+            ];
+        }
+        if ($avgPct >= 85) {
+            $badges[] = [
+                'id' => 'honor_roll',
+                'title' => "Dean's Honor Roll",
+                'category' => 'Academic Excellence',
+                'description' => 'Achieved ' . number_format($avgPct, 1) . '% overall examination average across evaluated subjects.',
+                'icon' => 'trophy',
+                'earned_date' => date('M Y'),
+                'badge_color' => '#744210',
+                'badge_bg' => '#fef3c7',
+                'status' => 'Academic Award',
+            ];
+        }
+        if ($enrolledCount >= 1) {
+            $badges[] = [
+                'id' => 'curriculum_explorer',
+                'title' => 'Track Specialist',
+                'category' => $trackEnrolled,
+                'description' => "Actively enrolled in {$enrolledCount} technical curriculum course(s).",
+                'icon' => 'key',
+                'earned_date' => !empty($admittedOn) ? date('M Y', strtotime($admittedOn)) : date('M Y'),
+                'badge_color' => '#2d6a4f',
+                'badge_bg' => '#e2ece4',
+                'status' => 'Active Enrollment',
+            ];
+        }
+        foreach ($marks as $mk) {
+            if ((float)$mk['marks_obtained'] >= 90) {
+                $badges[] = [
+                    'id' => 'distinction_' . (int)$mk['id'],
+                    'title' => ($mk['subject_name'] ?? 'Subject') . ' Distinction',
+                    'category' => $mk['subject_code'] ?? 'Assessment',
+                    'description' => 'Scored ' . (float)$mk['marks_obtained'] . '/' . (float)$mk['max_marks'] . ' in ' . ($mk['exam_name'] ?? 'Exam') . '.',
+                    'icon' => 'target',
+                    'earned_date' => !empty($mk['exam_date']) ? date('M d, Y', strtotime($mk['exam_date'])) : date('M Y'),
+                    'badge_color' => '#1b4332',
+                    'badge_bg' => '#d8f3dc',
+                    'status' => 'Verified Score',
+                ];
+            }
+        }
+
+        View::render('student.profile', [
+            'title' => 'Student Profile',
+            'headerTitle' => 'Student Profile',
+            'headerSubtitle' => 'View and manage your academic profile, bio, social links, and learning history',
+            'backUrl' => '/student/dashboard',
+            'fullName' => $fullName,
+            'email' => $email,
+            'phone' => $phone,
+            'studentId' => $studentId,
+            'trackEnrolled' => $trackEnrolled,
+            'rollNo' => $rollNo,
+            'className' => $className,
+            'division' => $division,
+            'departmentName' => $departmentName,
+            'admittedOn' => $admittedOn,
+            'dob' => $dob,
+            'guardianName' => $guardianName,
+            'guardianPhone' => $guardianPhone,
+            'bio' => $bio,
+            'githubUrl' => $githubUrl,
+            'linkedinUrl' => $linkedinUrl,
+            'stats' => $stats,
+            'badges' => $badges,
+            'activityData' => $activityData,
+            'error' => Session::getFlash('error'),
+        ], 'student');
+    }
+
+    /**
+     * Handle Profile Updates (Name, Email, Phone in users + Bio, Links, Guardian, DOB, Track in students)
+     */
+    public function update(Request $request, Response $response): void
+    {
+        if (!Csrf::verify($request->input('_csrf'))) {
+            Session::flash('error', 'Security token expired. Please try updating again.');
+            $response->redirect('/student/profile');
+            return;
+        }
+
+        $userId = (int)Session::get('user_id');
+        $student = Student::findByUserId($userId);
+
+        $fullName = trim((string)$request->input('full_name', ''));
+        $email = trim((string)$request->input('email', ''));
+        $phone = trim((string)$request->input('phone', ''));
+        $trackEnrolled = trim((string)$request->input('track_enrolled', ''));
+        $dob = trim((string)$request->input('dob', ''));
+        $guardianName = trim((string)$request->input('guardian_name', ''));
+        $guardianPhone = trim((string)$request->input('guardian_phone', ''));
+        $bio = trim((string)$request->input('bio', ''));
+        $githubUrl = trim((string)$request->input('github_url', ''));
+        $linkedinUrl = trim((string)$request->input('linkedin_url', ''));
+
+        // Update users table
+        $userFields = [];
+        if ($fullName !== '') {
+            $userFields['full_name'] = mb_substr($fullName, 0, 120);
+            Session::set('user_name', $userFields['full_name']);
+        }
+        if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $userFields['email'] = mb_strtolower($email);
+            Session::set('user_email', $userFields['email']);
+        }
+        $userFields['phone'] = $phone !== '' ? mb_substr($phone, 0, 20) : null;
+
+        if (!empty($userFields)) {
+            User::update($userId, $userFields);
+        }
+
+        // Update students table
+        if ($student) {
+            $studentFields = [
+                'bio' => $bio !== '' ? $bio : null,
+                'github_url' => ($githubUrl !== '' && filter_var($githubUrl, FILTER_VALIDATE_URL)) ? $githubUrl : ($githubUrl === '' ? null : $student['github_url']),
+                'linkedin_url' => ($linkedinUrl !== '' && filter_var($linkedinUrl, FILTER_VALIDATE_URL)) ? $linkedinUrl : ($linkedinUrl === '' ? null : $student['linkedin_url']),
+                'track_enrolled' => $trackEnrolled !== '' ? mb_substr($trackEnrolled, 0, 100) : ($student['track_enrolled'] ?? 'Cyber Security'),
+                'guardian_name' => $guardianName !== '' ? mb_substr($guardianName, 0, 120) : null,
+                'guardian_phone' => $guardianPhone !== '' ? mb_substr($guardianPhone, 0, 20) : null,
+            ];
+            if ($dob !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dob)) {
+                $studentFields['dob'] = $dob;
+            } elseif ($dob === '') {
+                $studentFields['dob'] = null;
+            }
+
+            Student::updateProfile((int)$student['id'], $studentFields);
+            AuditService::log($userId, 'profile.updated', 'student', (int)$student['id']);
+        }
+
+        $response->redirect('/student/profile?updated=1');
+    }
+
+    /**
+     * Build 52-week contribution activity calendar strictly from real database records.
+     */
+    private function generateContributionHistory(Database|\PDO $db, int $studentId, int $userId): array
+    {
+        $countsByDate = [];
+
+        // 1. Attendance dates
+        try {
+            $stAtt = $db->prepare("SELECT date, COUNT(*) as cnt FROM attendance WHERE student_id = :sid AND status IN ('present','late') GROUP BY date");
+            $stAtt->execute(['sid' => $studentId]);
+            foreach ($stAtt->fetchAll() as $r) {
+                $countsByDate[$r['date']] = ($countsByDate[$r['date']] ?? 0) + (int)$r['cnt'];
+            }
+        } catch (\Throwable $e) {}
+
+        // 2. Lesson progress updates
+        try {
+            $stLes = $db->prepare("SELECT DATE(updated_at) as d, COUNT(*) as cnt FROM student_lesson_progress WHERE student_id = :sid GROUP BY DATE(updated_at)");
+            $stLes->execute(['sid' => $studentId]);
+            foreach ($stLes->fetchAll() as $r) {
+                $countsByDate[$r['d']] = ($countsByDate[$r['d']] ?? 0) + (int)$r['cnt'];
+            }
+        } catch (\Throwable $e) {}
+
+        // 3. Exam submissions
+        try {
+            $stEx = $db->prepare("SELECT e.exam_date as d, COUNT(*) as cnt FROM marks m JOIN exams e ON m.exam_id = e.id WHERE m.student_id = :sid AND e.exam_date IS NOT NULL GROUP BY e.exam_date");
+            $stEx->execute(['sid' => $studentId]);
+            foreach ($stEx->fetchAll() as $r) {
+                $countsByDate[$r['d']] = ($countsByDate[$r['d']] ?? 0) + (int)$r['cnt'];
+            }
+        } catch (\Throwable $e) {}
+
+        // 4. Audit activity dates
+        try {
+            $stAud = $db->prepare("SELECT DATE(created_at) as d, COUNT(*) as cnt FROM audit_logs WHERE user_id = :uid GROUP BY DATE(created_at)");
+            $stAud->execute(['uid' => $userId]);
+            foreach ($stAud->fetchAll() as $r) {
+                $countsByDate[$r['d']] = ($countsByDate[$r['d']] ?? 0) + (int)$r['cnt'];
+            }
+        } catch (\Throwable $e) {}
+
+        $weeks = [];
+        $today = new \DateTime('today');
+        $startDate = (clone $today)->modify('-51 weeks')->modify('monday this week');
+        if ($startDate > $today) {
+            $startDate->modify('-1 week');
+        }
+        $currentDate = clone $startDate;
+
+        $totalContributions = 0;
+        $monthLabels = [];
+        $lastMonth = '';
+
+        for ($w = 0; $w < 52; $w++) {
+            $weekDays = [];
+            $weekMonth = $currentDate->format('M');
+
+            if ($weekMonth !== $lastMonth) {
+                $monthLabels[$w] = $weekMonth;
+                $lastMonth = $weekMonth;
+            }
+
+            for ($d = 0; $d < 7; $d++) {
+                $dateStr = $currentDate->format('Y-m-d');
+                $displayDate = $currentDate->format('M j, Y');
+                $count = (int)($countsByDate[$dateStr] ?? 0);
+
+                if ($count >= 5) $level = 4;
+                elseif ($count >= 3) $level = 3;
+                elseif ($count >= 2) $level = 2;
+                elseif ($count >= 1) $level = 1;
+                else $level = 0;
+
+                $totalContributions += $count;
+
+                $weekDays[] = [
+                    'date' => $dateStr,
+                    'display_date' => $displayDate,
+                    'count' => $count,
+                    'level' => $level,
+                ];
+
+                $currentDate->modify('+1 day');
+            }
+
+            $weeks[] = $weekDays;
+        }
+
+        return [
+            'weeks' => $weeks,
+            'months' => $monthLabels,
+            'total' => $totalContributions,
+        ];
+    }
+}

@@ -1,0 +1,36 @@
+# ====================================================
+# Kalavanta Edutech Staff ERP - Root Web Server Config
+# ====================================================
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block direct web access to hidden files and private directories
+    RewriteRule ^\. - [F,L,NC]
+    RewriteRule ^(app|config|database|routes|storage|vendor)/ - [F,L,NC]
+
+    # Serve existing physical files and directories directly
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Forward virtual routes to index.php
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set X-XSS-Protection "1; mode=block"
+</IfModule>
+
+<IfModule mod_dir.c>
+    DirectoryIndex index.php public/index.php
+    FallbackResource /index.php
+</IfModule>
+
+<IfModule mod_autoindex.c>
+    Options -Indexes
+</IfModule>
+
+AddDefaultCharset UTF-8

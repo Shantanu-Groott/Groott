@@ -1,0 +1,14 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Services\IntegrityChecker;
+
+$report = (new IntegrityChecker())->run();
+fwrite(STDOUT, '[' . $report['checked_at'] . '] Integrity check: ' . ($report['ok'] ? 'OK' : 'ISSUES FOUND') . "\n");
+foreach ($report['issues'] as $issue) {
+    fwrite(STDOUT, sprintf("  [%s] (%s) %s\n", strtoupper($issue['severity']), $issue['domain'], $issue['detail']));
+}
+exit($report['ok'] ? 0 : 1);

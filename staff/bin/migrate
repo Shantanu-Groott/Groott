@@ -1,0 +1,76 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Core\Db;
+
+$freshStaff = in_array('--fresh-staff', $argv, true);
+$pdo = Db::staff();
+
+if ($freshStaff) {
+    fwrite(STDOUT, "Scrapping existing staff DB tables (--fresh-staff)...\n");
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $tables = $pdo->query('SHOW TABLES')->fetchAll(\PDO::FETCH_COLUMN);
+    foreach ($tables as $tbl) {
+        $safe = str_replace('`', '``', (string)$tbl);
+        $pdo->exec("DROP TABLE IF EXISTS `{$safe}`");
+    }
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+}
+
+// Ensure migration ledger exists before applying files
+$pdo->exec(
+    'CREATE TABLE IF NOT EXISTS `schema_migrations` (
+        `version` VARCHAR(120) NOT NULL,
+        `applied_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (`version`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+);
+
+$applied = array_flip($pdo->query('SELECT version FROM schema_migrations')->fetchAll(\PDO::FETCH_COLUMN));
+
+$dir = ROOT_PATH . '/database/migrations/staff';
+$files = glob($dir . '/*.sql') ?: [];
+sort($files);
+
+$count = 0;
+foreach ($files as $file) {
+    $version = basename($file);
+    if (isset($applied[$version])) {
+        fwrite(STDOUT, "SKIP {$version} (already applied)\n");
+        continue;
+    }
+
+    $sql = file_get_contents($file);
+    if ($sql === false) {
+        fwrite(STDERR, "ERROR reading {$file}\n");
+        exit(1);
+    }
+
+    // Strip full-line -- comments and split on statement boundaries
+    $lines = preg_split('/\R/', $sql) ?: [];
+    $clean = [];
+    foreach ($lines as $line) {
+        if (preg_match('/^\s*--/', $line)) {
+            continue;
+        }
+        $clean[] = $line;
+    }
+    $statements = array_filter(array_map('trim', explode(";\n", str_replace("\r\n", "\n", implode("\n", $clean)))));
+
+    foreach ($statements as $stmt) {
+        $trimmed = trim($stmt, " \t\n\r;");
+        if ($trimmed === '') {
+            continue;
+        }
+        $pdo->exec($trimmed);
+    }
+
+    $pdo->prepare('INSERT INTO schema_migrations (version) VALUES (:v)')->execute(['v' => $version]);
+    fwrite(STDOUT, "APPLIED {$version}\n");
+    $count++;
+}
+
+fwrite(STDOUT, "Staff migration complete ({$count} new migration(s) applied).\n");
