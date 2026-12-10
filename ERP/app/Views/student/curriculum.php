@@ -387,7 +387,7 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                             <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
                             <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
-                        <span>Launch Virtual Cyber Sandbox</span>
+                        <span>Open Full Lesson Workspace</span>
                     </button>
 
                     <button type="button" id="lm-complete-toggle-btn" onclick="toggleLessonComplete()" style="padding: 10px 18px; border-radius: 10px; background: #eaf1eb; color: #1c4b32; border: 1px solid #d4e2d6; font-weight: 600; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-family: inherit;">
@@ -809,7 +809,7 @@ function renderActiveLessonContent() {
         li.style.gap = '8px';
         li.style.fontSize = '0.84rem';
         li.style.color = '#2d4435';
-        li.innerHTML = `<span style="color: #2d6a4f; font-weight: 800; line-height: 1.4;">•</span><span>${pt}</span>`;
+        li.innerHTML = `<span style="color: #2d6a4f; font-weight: 800; line-height: 1.4;">•</span><span>${escapeHtml(pt)}</span>`;
         pointsList.appendChild(li);
     });
 
@@ -970,7 +970,13 @@ function toggleLessonComplete() {
 }
 
 function launchVirtualLabDemo() {
-    alert('Launching sandbox instance for ' + currentModalCourse.name + ' (' + currentModalCourse.code + ')...\nVirtual Terminal Container active on port 4200.');
+    if (!currentModalCourse || !currentModalModule) return;
+    const lessons = currentModalModule.lessons || [];
+    const lesson = lessons[currentModalLessonIdx];
+    const url = '/student/curriculum/module?course=' + encodeURIComponent(currentModalCourse.code)
+        + '&module=' + encodeURIComponent(currentModalModule.number)
+        + (lesson && lesson.code ? '&lesson=' + encodeURIComponent(lesson.code) : '');
+    window.open(url, '_blank', 'noopener');
 }
 
 function renderCourseAssignments(course) {

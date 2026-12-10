@@ -78,6 +78,7 @@ class CurriculumController
                 'id'            => $request->postStr('id'),
                 'curriculum_id' => $curId,
                 'title'         => $title,
+                'subtitle'      => $request->postStr('subtitle'),
                 'description'   => $request->postStr('description'),
                 'display_order' => (int)$request->post('display_order', 1),
                 'status'        => 'published',

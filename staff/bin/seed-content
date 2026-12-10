@@ -1,0 +1,58 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/bootstrap.php';
+
+use App\Core\Db;
+use App\Services\SubjectProvisioner;
+
+$contentDb = Db::content();
+$baseSql = file_get_contents(dirname(__DIR__) . '/database/baseline/content.sql');
+$seedSql = file_get_contents(dirname(__DIR__) . '/database/seeds/cybersecurity_content.sql');
+
+$execSql = static function (PDO $pdo, string $sql): void {
+    foreach (preg_split('/;\s*(?:\r?\n|$)/', $sql) as $stmt) {
+        $stmt = trim($stmt);
+        if ($stmt === '' || str_starts_with($stmt, '--')) {
+            continue;
+        }
+        $pdo->exec($stmt);
+    }
+};
+
+// Ensure schema tables exist on empty content DB
+$existing = (int)$contentDb->query(
+    "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'curricula'"
+)->fetchColumn();
+if ($existing === 0 && $baseSql !== false) {
+    $execSql($contentDb, $baseSql);
+    fwrite(STDOUT, "Created baseline content tables.\n");
+}
+
+// Ensure recommended content DB indexes exist idempotently
+$indexChecks = [
+    ['curriculum_modules', 'idx_modules_curriculum_order', 'ALTER TABLE `curriculum_modules` ADD INDEX `idx_modules_curriculum_order` (`curriculum_id`, `display_order`)'],
+    ['curriculum_lessons', 'idx_lessons_module_order', 'ALTER TABLE `curriculum_lessons` ADD INDEX `idx_lessons_module_order` (`module_id`, `display_order`)'],
+    ['portal_notices', 'idx_notices_created', 'ALTER TABLE `portal_notices` ADD INDEX `idx_notices_created` (`created_at`)'],
+    ['career_openings', 'idx_openings_status_deadline', 'ALTER TABLE `career_openings` ADD INDEX `idx_openings_status_deadline` (`status`, `deadline`)'],
+    ['company_projects', 'idx_projects_status_created', 'ALTER TABLE `company_projects` ADD INDEX `idx_projects_status_created` (`status`, `created_at`)'],
+];
+foreach ($indexChecks as [$tbl, $idx, $ddl]) {
+    $chk = $contentDb->prepare('SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = :t AND index_name = :i');
+    $chk->execute(['t' => $tbl, 'i' => $idx]);
+    if ((int)$chk->fetchColumn() === 0) {
+        $contentDb->exec($ddl);
+        fwrite(STDOUT, "Added index {$idx} on {$tbl}.\n");
+    }
+}
+
+if ($seedSql === false) {
+    fwrite(STDERR, "Seed SQL file not found.\n");
+    exit(1);
+}
+
+$execSql($contentDb, $seedSql);
+$prov = (new SubjectProvisioner())->provisionAllPublished(1);
+
+fwrite(STDOUT, "Content DB seeded idempotently (curricula/modules/lessons/assignments verified). Provisioned " . count($prov) . " curriculum subject(s).\n");

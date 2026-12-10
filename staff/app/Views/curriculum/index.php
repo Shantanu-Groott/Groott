@@ -39,8 +39,12 @@ use App\Core\View;
               <input class="input" type="text" name="instructor_name" placeholder="Faculty Lead">
             </label>
             <label class="field">
+              <span>Instructor Title</span>
+              <input class="input" type="text" name="instructor_title" placeholder="Lead Instructor">
+            </label>
+            <label class="field">
               <span>Batch Timing</span>
-              <input class="input" type="text" name="batch_timing" placeholder="Mon-Fri · 7 PM">
+              <input class="input" type="text" name="batch_timing" placeholder="Days 1-4: 2-hr lectures · Day 5: MCQ Exam">
             </label>
           </div>
           <label class="field">
@@ -68,6 +72,10 @@ use App\Core\View;
           <label class="field">
             <span>Module Title</span>
             <input class="input" type="text" name="title" required>
+          </label>
+          <label class="field">
+            <span>Subtitle / Schedule</span>
+            <input class="input" type="text" name="subtitle" placeholder="Weeks 1-8 · 32 lecture days">
           </label>
           <label class="field">
             <span>Order</span>
@@ -129,7 +137,10 @@ use App\Core\View;
             <div class="item-top">
               <div>
                 <div class="item-title"><?= h($mod['title']) ?></div>
-                <div class="item-meta"><?= count($modLessons) ?> lesson(s)</div>
+                <div class="item-meta">
+                  <?php if (!empty($mod['subtitle'])): ?><?= h($mod['subtitle']) ?> &middot; <?php endif; ?>
+                  <?= count($modLessons) ?> lesson(s)
+                </div>
               </div>
               <span class="badge"><?= h($mod['status']) ?></span>
             </div>

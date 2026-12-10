@@ -573,6 +573,20 @@ class CourseController
                 ];
             }
 
+            // Match module assignment by module title prefix/containment before falling back to module order index
+            $matchedAssignment = null;
+            $modTitleLower = strtolower((string)$m['title']);
+            foreach ($assigns as $a) {
+                $aModLower = strtolower((string)($a['module_title'] ?? ''));
+                if ($aModLower !== '' && ($modTitleLower !== '' && (str_contains($aModLower, $modTitleLower) || str_contains($modTitleLower, $aModLower)))) {
+                    $matchedAssignment = $a;
+                    break;
+                }
+            }
+            if ($matchedAssignment === null) {
+                $matchedAssignment = $assigns[$idx] ?? null;
+            }
+
             $modules[] = [
                 'id'           => $m['id'],
                 'number'       => $modNum,
@@ -582,7 +596,7 @@ class CourseController
                 'progress'     => 0,
                 'image'        => '/assets/img/curriculum-mod' . $imgNum . '.png',
                 'action_label' => 'Start Module',
-                'assignment'   => $assigns[$idx] ?? null,
+                'assignment'   => $matchedAssignment,
                 'lessons'      => $modLessons,
             ];
         }

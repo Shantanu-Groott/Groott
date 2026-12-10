@@ -27,7 +27,8 @@ CREATE TABLE `career_openings` (
   `deadline` date DEFAULT NULL,
   `status` varchar(32) NOT NULL DEFAULT 'open',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_openings_status_deadline` (`status`,`deadline`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `company_projects` (
@@ -44,7 +45,8 @@ CREATE TABLE `company_projects` (
   `contact_email` varchar(255) DEFAULT NULL,
   `status` varchar(32) NOT NULL DEFAULT 'active',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_projects_status_created` (`status`,`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `curricula` (
@@ -72,7 +74,8 @@ CREATE TABLE `curriculum_lessons` (
   `display_order` int NOT NULL DEFAULT '1',
   `status` varchar(32) NOT NULL DEFAULT 'published',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_lessons_module_order` (`module_id`,`display_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `curriculum_modules` (
@@ -84,7 +87,8 @@ CREATE TABLE `curriculum_modules` (
   `display_order` int NOT NULL DEFAULT '1',
   `status` varchar(32) NOT NULL DEFAULT 'published',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_modules_curriculum_order` (`curriculum_id`,`display_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `portal_notices` (
@@ -95,7 +99,8 @@ CREATE TABLE `portal_notices` (
   `is_urgent` tinyint(1) NOT NULL DEFAULT '0',
   `published_by` varchar(128) NOT NULL DEFAULT 'Staff',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_notices_created` (`created_at`)
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `portal_settings` (
