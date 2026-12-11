@@ -119,10 +119,44 @@ final class AuthService
         Session::invalidate();
     }
 
+    private static function hmacKey(): string
+    {
+        $raw = getenv('APP_KEY');
+        if ($raw === false || $raw === '') {
+            $raw = $_ENV['APP_KEY'] ?? $_SERVER['APP_KEY'] ?? '';
+        }
+        $raw = trim((string)$raw);
+
+        $disallowed = [
+            '',
+            'secret',
+            'changeme',
+            'kalavanta_erp_hmac_secret_2026',
+            'base64_erp_random_secret_key_32chars_long_12345',
+        ];
+        if (in_array(strtolower($raw), $disallowed, true)) {
+            throw new \RuntimeException('APP_KEY must be configured with a unique random secret before authentication.');
+        }
+
+        $key = $raw;
+        if (str_starts_with($raw, 'base64:')) {
+            $decoded = base64_decode(substr($raw, 7), true);
+            if ($decoded === false) {
+                throw new \RuntimeException('APP_KEY base64 encoding is invalid.');
+            }
+            $key = $decoded;
+        }
+
+        if (strlen($key) < 32) {
+            throw new \RuntimeException('APP_KEY must be at least 32 bytes for login identifier HMACs.');
+        }
+
+        return $key;
+    }
+
     private static function hashIdentifier(string $id): string
     {
-        $key = getenv('APP_KEY') ?: 'kalavanta_erp_hmac_secret_2026';
-        return hash_hmac('sha256', mb_strtolower(trim($id)), $key);
+        return hash_hmac('sha256', mb_strtolower(trim($id)), self::hmacKey());
     }
 
     private static function findUser(PDO $pdo, string $id): ?array
