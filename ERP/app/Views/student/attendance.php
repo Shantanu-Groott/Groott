@@ -476,10 +476,16 @@ while ($curDate <= $yearEnd || $curDate->format('Y') == $calendarYear) {
                             <!-- Course Title & Instructor Meta -->
                             <div class="session-title-wrap">
                                 <h4 class="session-title">
-                                    <?= htmlspecialchars($sess['subject_name'] ?? 'Class Session') ?> (<?= htmlspecialchars($sess['subject_code'] ?? '') ?>)
+                                    <?= htmlspecialchars($sess['subject_name'] ?? 'Class Session') ?><?= !empty($sess['subject_code']) ? ' (' . htmlspecialchars($sess['subject_code']) . ')' : '' ?>
                                 </h4>
+                                <?php
+                                    $clsName = trim((string)($sess['class_name'] ?? ''));
+                                    $divName = trim((string)($sess['division'] ?? ''));
+                                    $classLabel = $clsName !== '' ? ($clsName . ($divName !== '' ? " (Div {$divName})" : '')) : '—';
+                                    $facultyLabel = trim((string)($sess['faculty_name'] ?? '')) ?: '—';
+                                ?>
                                 <p class="session-subtitle">
-                                    Class: <?= htmlspecialchars(($sess['class_name'] ?? 'TE Computer') . ' (Div ' . ($sess['division'] ?? 'A') . ')') ?> &bull; Faculty: <?= htmlspecialchars($sess['faculty_name'] ?? 'Prof. Robert Miller') ?>
+                                    Class: <?= htmlspecialchars($classLabel) ?> &bull; Faculty: <?= htmlspecialchars($facultyLabel) ?>
                                 </p>
                             </div>
 

@@ -133,7 +133,7 @@ $avatarLetter = strtoupper(substr((string)$fullName, 0, 1));
                     Academic Year
                 </span>
                 <span style="font-size: 0.96rem; font-weight: 700; color: #183324;">
-                    2026-27 (Semester V)
+                    <?= htmlspecialchars($academicYearDisplay ?? '—') ?>
                 </span>
             </div>
 
@@ -328,12 +328,16 @@ $avatarLetter = strtoupper(substr((string)$fullName, 0, 1));
                 <!-- Year Filter Dropdown -->
                 <div style="display: flex; align-items: center; gap: 6px;">
                     <label for="filter-year" style="font-size: 0.76rem; font-weight: 700; color: #526757;">Year:</label>
+                    <?php
+                        $activityYears = $activityData['years'] ?? [(string)date('Y')];
+                        $defaultYear = (string)($activityData['default_year'] ?? ($activityYears[0] ?? date('Y')));
+                    ?>
                     <select id="filter-year" onchange="filterActivityCalendar()" 
                             style="background: #ffffff; border: 1px solid #d4e2d6; border-radius: 999px; padding: 5px 14px; font-size: 0.78rem; font-weight: 600; color: #183324; cursor: pointer; font-family: inherit; outline: none; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
                         <option value="all">All Years</option>
-                        <option value="2026" selected>2026</option>
-                        <option value="2025">2025</option>
-                        <option value="2024">2024</option>
+                        <?php foreach ($activityYears as $yr): ?>
+                            <option value="<?= htmlspecialchars((string)$yr) ?>" <?= ((string)$yr === $defaultYear) ? 'selected' : '' ?>><?= htmlspecialchars((string)$yr) ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
 

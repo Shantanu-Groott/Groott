@@ -12,11 +12,13 @@ class Student
         $db = Database::getConnection();
         $stmt = $db->query("
             SELECT s.*, u.full_name as name, u.email, u.username, u.phone, u.status, 
-                   c.name as class_name, c.division, d.name as department_name
+                   c.name as class_name, c.division, d.name as department_name,
+                   ay.label as academic_year_label
             FROM students s
             JOIN users u ON s.user_id = u.id
             JOIN classes c ON s.class_id = c.id
             JOIN departments d ON c.department_id = d.id
+            LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
             ORDER BY s.id DESC
         ");
         return $stmt->fetchAll();
@@ -27,11 +29,13 @@ class Student
         $db = Database::getConnection();
         $stmt = $db->prepare("
             SELECT s.*, u.full_name as name, u.email, u.username, u.phone, u.status, 
-                   c.name as class_name, c.division, d.name as department_name
+                   c.name as class_name, c.division, d.name as department_name,
+                   ay.label as academic_year_label
             FROM students s
             JOIN users u ON s.user_id = u.id
             JOIN classes c ON s.class_id = c.id
             JOIN departments d ON c.department_id = d.id
+            LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
             WHERE s.id = :id
             LIMIT 1
         ");
@@ -45,11 +49,13 @@ class Student
         $db = Database::getConnection();
         $stmt = $db->prepare("
             SELECT s.*, u.full_name as name, u.email, u.phone, 
-                   c.name as class_name, c.division, d.name as department_name
+                   c.name as class_name, c.division, d.name as department_name,
+                   ay.label as academic_year_label
             FROM students s
             JOIN users u ON s.user_id = u.id
             JOIN classes c ON s.class_id = c.id
             JOIN departments d ON c.department_id = d.id
+            LEFT JOIN academic_years ay ON c.academic_year_id = ay.id
             WHERE s.user_id = :user_id
             LIMIT 1
         ");
@@ -111,6 +117,17 @@ class Student
         $db = Database::getConnection();
         $sql = "UPDATE students SET " . implode(', ', $sets) . " WHERE id = :id";
         return $db->prepare($sql)->execute($params);
+    }
+
+    public static function getCurrentAcademicYearLabel(): string
+    {
+        try {
+            $db = Database::getConnection();
+            $label = $db->query('SELECT label FROM academic_years WHERE is_current = 1 ORDER BY id DESC LIMIT 1')->fetchColumn();
+            return $label ? (string)$label : '—';
+        } catch (\Throwable $e) {
+            return '—';
+        }
     }
 
     public static function count(): int

@@ -37,15 +37,17 @@ class ProfileController
         $studentDbId = (int)($student['id'] ?? 1);
 
         // Fetch profile attributes directly from database
-        $fullName = $user['full_name'] ?? $student['name'] ?? Session::get('user_name', 'Student');
+        $fullName = $user['full_name'] ?? $student['name'] ?? Session::get('user_name', '');
         $email = $user['email'] ?? $student['email'] ?? '';
         $phone = $user['phone'] ?? '';
         $rollNo = $student['roll_no'] ?? '';
         $studentId = 'KE-STU-' . str_pad((string)$studentDbId, 3, '0', STR_PAD_LEFT);
-        $trackEnrolled = $student['track_enrolled'] ?? 'Cyber Security';
+        $trackEnrolled = $student['track_enrolled'] ?? '';
         $className = $student['class_name'] ?? '';
         $division = $student['division'] ?? '';
         $departmentName = $student['department_name'] ?? '';
+        $academicYearLabel = trim((string)($student['academic_year_label'] ?? '')) ?: Student::getCurrentAcademicYearLabel();
+        $academicYearDisplay = $academicYearLabel . ($className !== '' ? (' · ' . $className . ($division !== '' ? " (Div {$division})" : '')) : '');
         $admittedOn = $student['admitted_on'] ?? '';
         $dob = $student['dob'] ?? '';
         $guardianName = $student['guardian_name'] ?? '';
@@ -167,6 +169,7 @@ class ProfileController
             'className' => $className,
             'division' => $division,
             'departmentName' => $departmentName,
+            'academicYearDisplay' => $academicYearDisplay,
             'admittedOn' => $admittedOn,
             'dob' => $dob,
             'guardianName' => $guardianName,
@@ -245,7 +248,7 @@ class ProfileController
                 'bio' => $bio !== '' ? $bio : null,
                 'github_url' => $githubUrl === '' ? null : $safeGithub,
                 'linkedin_url' => $linkedinUrl === '' ? null : $safeLinkedin,
-                'track_enrolled' => $trackEnrolled !== '' ? mb_substr($trackEnrolled, 0, 100) : ($student['track_enrolled'] ?? 'Cyber Security'),
+                'track_enrolled' => $trackEnrolled !== '' ? mb_substr($trackEnrolled, 0, 100) : ($student['track_enrolled'] ?? null),
                 'guardian_name' => $guardianName !== '' ? mb_substr($guardianName, 0, 120) : null,
                 'guardian_phone' => $guardianPhone !== '' ? mb_substr($guardianPhone, 0, 20) : null,
             ];
@@ -352,10 +355,27 @@ class ProfileController
             $weeks[] = $weekDays;
         }
 
+        // Collect all years dynamically from DB records + calendar span + current year
+        $yearSet = [(string)date('Y') => true];
+        foreach (array_keys($countsByDate) as $dKey) {
+            if (preg_match('/^(\d{4})-/', (string)$dKey, $ym)) {
+                $yearSet[$ym[1]] = true;
+            }
+        }
+        foreach ($weeks as $wk) {
+            foreach ($wk as $day) {
+                $yearSet[substr((string)$day['date'], 0, 4)] = true;
+            }
+        }
+        $years = array_keys($yearSet);
+        rsort($years, SORT_STRING);
+
         return [
-            'weeks' => $weeks,
-            'months' => $monthLabels,
-            'total' => $totalContributions,
+            'weeks'        => $weeks,
+            'months'       => $monthLabels,
+            'total'        => $totalContributions,
+            'years'        => $years,
+            'default_year' => (string)date('Y'),
         ];
     }
 }

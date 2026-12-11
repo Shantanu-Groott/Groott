@@ -438,13 +438,18 @@
                 </div>
 
                 <!-- User Profile Pill (Clickable link to profile) -->
+                <?php
+                    $sidebarStudentName = trim((string)($student['name'] ?? $fullName ?? \App\Core\Session::get('user_name', '')));
+                    $sidebarDisplayName = $sidebarStudentName !== '' ? $sidebarStudentName : 'Student';
+                    $sidebarAvatarChar = $sidebarStudentName !== '' ? mb_strtoupper(mb_substr($sidebarStudentName, 0, 1)) : '?';
+                ?>
                 <a href="/student/profile" class="user-profile-header" style="text-decoration: none; display: flex; align-items: center; gap: 12px; margin-bottom: 20px; padding: 6px; border-radius: 12px; transition: background 0.15s ease;" title="View Student Profile">
                     <div class="avatar-circle">
-                        <?= htmlspecialchars(strtoupper(substr((string)\App\Core\Session::get('user_name', 'S'), 0, 1))) ?>
+                        <?= htmlspecialchars($sidebarAvatarChar) ?>
                     </div>
                     <div>
                         <div class="user-meta-name">
-                            <?= htmlspecialchars(\App\Core\Session::get('user_name', 'Shantanu')) ?>
+                            <?= htmlspecialchars($sidebarDisplayName) ?>
                         </div>
                         <div style="font-size: 0.72rem; color: #627467; font-weight: 600; margin-top: 1px;">
                             Student Profile &rarr;

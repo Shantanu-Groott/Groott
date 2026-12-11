@@ -234,13 +234,13 @@
             <div style="display: flex; flex-direction: column; gap: 16px;">
                 <div>
                     <label style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #2d4a37; margin-bottom: 6px;">Applicant Name</label>
-                    <input type="text" readonly value="<?= htmlspecialchars(\App\Core\Session::get('user_name', 'Shantanu')) ?>" style="width: 100%; box-sizing: border-box; background: #f8faf8; border: 1px solid #dbe5db; border-radius: 10px; padding: 10px 14px; font-size: 0.88rem; color: #183324; font-weight: 600; outline: none;">
+                    <input type="text" readonly value="<?= htmlspecialchars((string)($student['name'] ?? \App\Core\Session::get('user_name', ''))) ?>" style="width: 100%; box-sizing: border-box; background: #f8faf8; border: 1px solid #dbe5db; border-radius: 10px; padding: 10px 14px; font-size: 0.88rem; color: #183324; font-weight: 600; outline: none;">
                 </div>
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
                     <div>
                         <label style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #2d4a37; margin-bottom: 6px;">Student Roll / ID</label>
-                        <input type="text" readonly value="<?= htmlspecialchars($student['roll_no'] ?? 'COMP-2026-001') ?>" style="width: 100%; box-sizing: border-box; background: #f8faf8; border: 1px solid #dbe5db; border-radius: 10px; padding: 10px 14px; font-size: 0.88rem; color: #183324; outline: none;">
+                        <input type="text" readonly value="<?= htmlspecialchars((string)($student['roll_no'] ?? '')) ?>" placeholder="Unassigned" style="width: 100%; box-sizing: border-box; background: #f8faf8; border: 1px solid #dbe5db; border-radius: 10px; padding: 10px 14px; font-size: 0.88rem; color: #183324; outline: none;">
                     </div>
                     <div>
                         <label style="display: block; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #2d4a37; margin-bottom: 6px;">Contact Email</label>
