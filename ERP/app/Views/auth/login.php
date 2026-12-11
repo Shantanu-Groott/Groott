@@ -24,9 +24,10 @@
 <?php endif; ?>
 
 <?php if (($mode ?? 'login') === 'forgot'): ?>
-    <form action="/forgot-password" method="POST">
+    <?php $cooldown = max(0, (int)($cooldownSeconds ?? 0)); ?>
+    <form action="/forgot-password" method="POST" id="forgotPasswordForm">
         <?= \App\Core\Csrf::field() ?>
-        <input type="hidden" name="realm" value="<?= htmlspecialchars($realm ?? 'staff') ?>">
+        <input type="hidden" name="realm" value="<?= htmlspecialchars($realm ?? 'student') ?>">
         
         <div class="form-group">
             <label class="form-label" for="identifier">Username or Email</label>
@@ -36,16 +37,52 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                     </svg>
                 </span>
-                <input type="text" name="identifier" id="identifier" class="input-field" placeholder="e.g. admin or student@erp.local" required autofocus>
+                <input type="text" name="identifier" id="identifier" class="input-field" value="<?= htmlspecialchars($identifier ?? '') ?>" placeholder="e.g. admin or student@erp.local" required autofocus>
             </div>
         </div>
 
-        <button type="submit" class="btn-theme-submit">Send Recovery Instructions</button>
+        <button type="submit" id="forgotSubmitBtn" class="btn-theme-submit" <?= $cooldown > 0 ? 'disabled style="opacity:0.65; cursor:not-allowed;"' : '' ?>>
+            <?= $cooldown > 0 ? ('Resend available in ' . $cooldown . 's') : 'Send Recovery Instructions' ?>
+        </button>
+
+        <p id="cooldownNoticeText" style="text-align: center; font-size: 0.78rem; color: #64748b; margin-top: 10px;">
+            <?= $cooldown > 0
+                ? 'Resend cooldown active: please wait <strong id="cooldownCountdown">' . $cooldown . '</strong>s before requesting another link.'
+                : 'Resend cooldown: 60 seconds between recovery requests.' ?>
+        </p>
         
-        <div style="text-align: center; margin-top: 18px;">
+        <div style="text-align: center; margin-top: 16px;">
             <a href="/login" class="forgot-link">&larr; Back to Sign In</a>
         </div>
     </form>
+
+    <?php if ($cooldown > 0): ?>
+    <script<?= !empty($nonce) ? ' nonce="' . htmlspecialchars($nonce) . '"' : '' ?>>
+        (function () {
+            var remaining = <?= (int)$cooldown ?>;
+            var btn = document.getElementById('forgotSubmitBtn');
+            var notice = document.getElementById('cooldownNoticeText');
+            if (!btn) return;
+            var timer = setInterval(function () {
+                remaining--;
+                if (remaining <= 0) {
+                    clearInterval(timer);
+                    btn.disabled = false;
+                    btn.style.opacity = '';
+                    btn.style.cursor = '';
+                    btn.textContent = 'Send Recovery Instructions';
+                    if (notice) {
+                        notice.textContent = 'Resend cooldown: 60 seconds between recovery requests.';
+                    }
+                    return;
+                }
+                btn.textContent = 'Resend available in ' + remaining + 's';
+                var span = document.getElementById('cooldownCountdown');
+                if (span) span.textContent = String(remaining);
+            }, 1000);
+        })();
+    </script>
+    <?php endif; ?>
 <?php elseif (($mode ?? 'login') === 'reset'): ?>
     <form action="/reset-password" method="POST">
         <?= \App\Core\Csrf::field() ?>

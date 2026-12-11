@@ -86,8 +86,14 @@ final class AuthController
 
     public function forgotPassword(Request $request, Response $response): void
     {
+        $ip = self::clientIp();
+
         if (!$request->isPost()) {
-            $this->render('forgot');
+            $sessWait = max(0, (int)Session::get('_pwreset_cooldown_until', 0) - time());
+            $dbWait = PasswordResetService::getActiveCooldownForIp($ip);
+            $this->render('forgot', [
+                'cooldownSeconds' => max($sessWait, $dbWait),
+            ]);
             return;
         }
 
@@ -97,11 +103,30 @@ final class AuthController
         }
 
         $identifier = $this->field($request, 'identifier');
-        if ($identifier !== '' && mb_strlen($identifier) <= 190) {
-            PasswordResetService::request('student', $identifier, self::clientIp());
+        if ($identifier === '' || mb_strlen($identifier) > 190) {
+            $this->back($response, '/forgot-password', 'error', 'Please enter a valid username or email address.');
+            return;
         }
 
-        $this->back($response, '/login', 'success', 'If the account exists, recovery instructions have been sent.');
+        $res = PasswordResetService::request('student', $identifier, $ip);
+        $retryAfter = max(0, (int)($res['retry_after'] ?? PasswordResetService::RESEND_COOLDOWN_SECONDS));
+        Session::set('_pwreset_cooldown_until', time() + $retryAfter);
+        Session::flash('identifier', $identifier);
+
+        if (!empty($res['rate_limited'])) {
+            $response->setStatusCode(429);
+            if (!headers_sent()) {
+                header('Retry-After: ' . $retryAfter);
+            }
+            $this->render('forgot', [
+                'error'           => $res['message'],
+                'identifier'      => $identifier,
+                'cooldownSeconds' => $retryAfter,
+            ]);
+            return;
+        }
+
+        $this->back($response, '/forgot-password', 'success', $res['message']);
     }
 
     public function showReset(Request $request, Response $response): void

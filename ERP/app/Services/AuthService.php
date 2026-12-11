@@ -154,7 +154,7 @@ final class AuthService
         return $key;
     }
 
-    private static function hashIdentifier(string $id): string
+    public static function hashIdentifier(string $id): string
     {
         return hash_hmac('sha256', mb_strtolower(trim($id)), self::hmacKey());
     }
