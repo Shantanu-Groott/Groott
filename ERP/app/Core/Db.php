@@ -117,14 +117,14 @@ final class Db
                     ];
                     $pdo = new PDO($dsn, $username, (string)($config['password'] ?? ''), $fallbackOptions);
                     $pdo->exec("SET time_zone = '+00:00'");
-                    error_log('EduLMS DB TLS auto-fallback used for host [' . $host . ']: ' . $e->getMessage());
+                    error_log('EduLMS DB TLS auto-fallback used for host [' . $host . ':' . ($config['port'] ?? '3306') . ']: ' . $e->getMessage());
                     return $pdo;
                 } catch (PDOException $e2) {
                     $e = $e2;
                 }
             }
 
-            error_log('EduLMS student DB connection error [' . $database . ']: ' . $e->getMessage());
+            error_log('EduLMS DB connection error [' . $host . ':' . ($config['port'] ?? '3306') . '/' . $database . ']: ' . $e->getMessage());
             throw new \RuntimeException('Database connection failed. Please verify server configuration.');
         }
     }

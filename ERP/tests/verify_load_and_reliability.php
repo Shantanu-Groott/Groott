@@ -246,22 +246,34 @@ $unbackfilledCount = (int)$sdb->query("
 check($unbackfilledCount === 0, 'All student enrollments, lesson progress, submissions & exam attempts backfilled with content_uid & snapshots');
 
 $prevS = getenv('EDULMS_STUDENT_DB_HOST');
+$prevSu = getenv('EDULMS_STUDENT_DB_USER');
 $prevC = getenv('EDULMS_CONTENT_DB_HOST');
+$prevHostHdr = $_SERVER['HTTP_HOST'] ?? null;
 putenv('EDULMS_STUDENT_DB_HOST=db.remote.example.com');
+putenv('EDULMS_STUDENT_DB_USER=remote_user');
 putenv('EDULMS_CONTENT_DB_HOST=db-content.remote.example.com');
+$_SERVER['HTTP_HOST'] = 'students.groott.online';
 $dbCfg = require ROOT_PATH . '/config/database.php';
 $remoteStudentOpts = Db::buildPdoOptions($dbCfg['targets']['remote']['student'], $dbCfg['options']);
 $remoteContentOpts = Db::buildPdoOptions($dbCfg['targets']['remote']['content'], $dbCfg['options']);
 $localStudentOpts  = Db::buildPdoOptions($dbCfg['targets']['local']['student'], $dbCfg['options']);
+$resolvedProdTarget = $dbCfg['target'];
+if ($prevHostHdr === null) {
+    unset($_SERVER['HTTP_HOST']);
+} else {
+    $_SERVER['HTTP_HOST'] = $prevHostHdr;
+}
 putenv($prevS === false ? 'EDULMS_STUDENT_DB_HOST' : 'EDULMS_STUDENT_DB_HOST=' . $prevS);
+putenv($prevSu === false ? 'EDULMS_STUDENT_DB_USER' : 'EDULMS_STUDENT_DB_USER=' . $prevSu);
 putenv($prevC === false ? 'EDULMS_CONTENT_DB_HOST' : 'EDULMS_CONTENT_DB_HOST=' . $prevC);
 check(
-    !empty($dbCfg['targets']['remote']['student']['ssl']['enabled'])
+    $resolvedProdTarget === 'remote'
+    && !empty($dbCfg['targets']['remote']['student']['ssl']['enabled'])
     && !empty($dbCfg['targets']['remote']['content']['ssl']['enabled'])
     && isset($remoteStudentOpts[PDO::MYSQL_ATTR_SSL_CIPHER], $remoteContentOpts[PDO::MYSQL_ATTR_SSL_CIPHER])
     && isset($remoteStudentOpts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT], $remoteContentOpts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT])
     && !isset($localStudentOpts[PDO::MYSQL_ATTR_SSL_CIPHER]),
-    'Remote DB targets explicitly configure PDO TLS/SSL options for remote hosts while local target remains unaffected'
+    'Production host forces remote target cleanly and configures PDO TLS/SSL options while local target stays isolated'
 );
 
 // 2. Security, Redaction, Pagination & Caching

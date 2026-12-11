@@ -16,15 +16,17 @@ $envVal = static function (string $key, ?string $default = null): ?string {
     return $val;
 };
 
+$httpHost = $_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? '');
+$isLocalDev = (
+    empty($httpHost) ||
+    str_contains($httpHost, 'localhost') ||
+    str_starts_with($httpHost, '127.0.0.1') ||
+    str_starts_with($httpHost, '::1')
+);
+$hasRemoteCreds = !empty($envVal('EDULMS_STUDENT_DB_HOST')) && !empty($envVal('EDULMS_STUDENT_DB_USER'));
+
 $target = strtolower(trim((string)($envVal('DB_TARGET') ?: '')));
-if ($target === '') {
-    $httpHost = $_SERVER['HTTP_HOST'] ?? ($_SERVER['SERVER_NAME'] ?? '');
-    $isLocalDev = (
-        empty($httpHost) ||
-        str_contains($httpHost, 'localhost') ||
-        str_starts_with($httpHost, '127.0.0.1') ||
-        str_starts_with($httpHost, '::1')
-    );
+if ($target === '' || ($target === 'local' && !$isLocalDev && !empty($httpHost) && $hasRemoteCreds)) {
     $target = ($envVal('APP_ENV') === 'production' || (!$isLocalDev && !empty($httpHost)))
         ? 'remote'
         : 'local';
