@@ -34,12 +34,12 @@ class DashboardController
 
         // Enrolled courses joined with content.curricula metadata & lesson counts
         $enrollStmt = $db->prepare("
-            SELECT se.subject_id, se.status, se.progress_pct, se.enrolled_at,
+            SELECT se.subject_id, se.status, se.progress_pct, se.enrolled_at, se.last_accessed_at,
                    s.code, s.name, s.credits, s.instructor_name
             FROM student_enrollments se
             JOIN subjects s ON s.id = se.subject_id
             WHERE se.student_id = :sid AND se.status != 'dropped'
-            ORDER BY se.enrolled_at DESC, s.code ASC
+            ORDER BY COALESCE(se.last_accessed_at, se.enrolled_at) ASC, s.code ASC
         ");
         $enrollStmt->execute(['sid' => $studentId]);
         $enrolledRows = $enrollStmt->fetchAll();
@@ -124,7 +124,13 @@ class DashboardController
 
             $done = $doneByCourse[$code] ?? 0;
             $pct = $totalLessons > 0 ? (int)round(($done / $totalLessons) * 100) : (int)$row['progress_pct'];
-            $lastAccessed = $lastUpdatedByCourse[$code] ?? $row['enrolled_at'];
+            $accessCandidates = array_filter([
+                !empty($lastUpdatedByCourse[$code]) ? strtotime((string)$lastUpdatedByCourse[$code] . ' UTC') : false,
+                !empty($row['last_accessed_at']) ? strtotime((string)$row['last_accessed_at'] . ' UTC') : false,
+                !empty($row['enrolled_at']) ? strtotime((string)$row['enrolled_at'] . ' UTC') : false,
+            ]);
+            $lastAccessedTs = !empty($accessCandidates) ? max($accessCandidates) : 0;
+            $lastAccessed = $lastAccessedTs > 0 ? gmdate('Y-m-d H:i:s', $lastAccessedTs) : (string)$row['enrolled_at'];
 
             $enrolledCourses[] = [
                 'code'          => $code,
@@ -134,27 +140,31 @@ class DashboardController
                 'total_lessons' => $totalLessons,
                 'image'         => $imgCycle[$idx % count($imgCycle)],
                 'updated_at'    => $lastAccessed,
-                'updated_ts'    => strtotime((string)$lastAccessed) ?: 0,
+                'updated_ts'    => $lastAccessedTs,
                 'is_cms'        => (bool)$cms,
                 'up_next'       => $upNext,
             ];
         }
 
-        // Determine the single featured Active Course for "Continue Learning"
+        // Determine the single featured Active Course for "Continue Learning":
+        // pick the enrolled course with the farthest (oldest / least recent) last access date/time.
         $activeCourse = null;
         if (!empty($enrolledCourses)) {
             $candidates = $enrolledCourses;
             usort($candidates, static function (array $a, array $b): int {
-                // Prioritize CMS course / courses with activity, then most recently accessed
+                $aDone = ((int)$a['progress_pct'] >= 100) ? 1 : 0;
+                $bDone = ((int)$b['progress_pct'] >= 100) ? 1 : 0;
+                if ($aDone !== $bDone) {
+                    return $aDone <=> $bDone;
+                }
                 $cmsCmp = ($b['is_cms'] ? 1 : 0) <=> ($a['is_cms'] ? 1 : 0);
                 if ($cmsCmp !== 0) {
                     return $cmsCmp;
                 }
-                $doneCmp = ($b['done_lessons'] > 0 ? 1 : 0) <=> ($a['done_lessons'] > 0 ? 1 : 0);
-                if ($doneCmp !== 0) {
-                    return $doneCmp;
+                if ($a['updated_ts'] !== $b['updated_ts']) {
+                    return $a['updated_ts'] <=> $b['updated_ts'];
                 }
-                return $b['updated_ts'] <=> $a['updated_ts'];
+                return strcmp((string)$a['code'], (string)$b['code']);
             });
             $activeCourse = $candidates[0];
         }

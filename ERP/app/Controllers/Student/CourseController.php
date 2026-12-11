@@ -45,6 +45,10 @@ class CourseController
                  || ($request->input('track') !== null && trim((string)$request->input('track')) !== '');
         $initialView = ($hasParam && $activeCode !== '') ? 'modules' : 'courses';
 
+        if ($initialView === 'modules' && !empty($data['tracksByCode'][$activeCode]['is_enrolled'])) {
+            $this->touchLastAccessed($studentId, (int)$data['tracksByCode'][$activeCode]['subject_id']);
+        }
+
         View::render('student.curriculum', [
             'title'                => 'Curriculum',
             'headerTitle'          => 'Curriculum',
@@ -114,6 +118,8 @@ class CourseController
             return;
         }
 
+        $this->touchLastAccessed($studentId, (int)$course['subject_id']);
+
         View::render('student.module_workspace', [
             'title'             => ($activeModule['title'] ?? 'Module') . ' - ' . ($course['name'] ?? 'Curriculum'),
             'student'           => $student,
@@ -122,6 +128,20 @@ class CourseController
             'activeModule'      => $activeModule,
             'initialLessonCode' => $lessonCode,
         ], null);
+    }
+
+    private function touchLastAccessed(int $studentId, int $subjectId): void
+    {
+        if ($studentId <= 0 || $subjectId <= 0) {
+            return;
+        }
+        try {
+            Database::getConnection()
+                ->prepare('UPDATE student_enrollments SET last_accessed_at = UTC_TIMESTAMP() WHERE student_id = :sid AND subject_id = :subid')
+                ->execute(['sid' => $studentId, 'subid' => $subjectId]);
+        } catch (\Throwable $e) {
+            // Non-blocking telemetry update
+        }
     }
 
     private function loadTracksForStudent(int $studentId): array
