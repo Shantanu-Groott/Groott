@@ -36,7 +36,7 @@ foreach ($argv ?? [] as $arg) {
 $roles = match ($roleArg) {
     'student' => ['student'],
     'content' => ['content'],
-    'all'     => ['student', 'content'],
+    'all'     => ['content', 'student'],
     default   => (function () use ($roleArg) {
         fwrite(STDERR, "Invalid --role={$roleArg}. Expected: all|student|content\n");
         exit(1);
@@ -125,7 +125,7 @@ foreach ($roles as $role) {
                 if (!is_callable($fn)) {
                     throw new \RuntimeException("PHP migration {$name} must return a callable(PDO)");
                 }
-                $fn($pdo);
+                $fn($pdo, $activeTarget);
             }
 
             $ins = $pdo->prepare("

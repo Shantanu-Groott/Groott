@@ -844,6 +844,13 @@ try {
         echo "[OK] Seeded live_classes across all 4 official courses.\n";
     }
 
+    // Backfill content_uid & snapshot columns + clear stale catalog cache
+    $backfill = require $rootPath . '/database/migrations/student/2026_12_11_000004_backfill_cross_db_uids_and_snapshots.php';
+    if (is_callable($backfill)) {
+        $backfill($db, \App\Core\Db::getActiveTarget());
+    }
+    \App\Models\ContentCatalog::clearCache();
+
     echo "\nFull portal database seed & sync completed successfully!\n";
 } catch (\Throwable $e) {
     fwrite(STDERR, "Seed failed: " . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");

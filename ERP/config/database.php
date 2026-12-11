@@ -43,6 +43,10 @@ $localPort   = $envVal('DB_LOCAL_PORT') ?: ($envVal('DB_PORT') ?: '3306');
 $localDriver = $envVal('DB_LOCAL_DRIVER') ?: ($envVal('DB_CONNECTION') ?: 'mysql');
 $localUser   = $envVal('DB_LOCAL_USER') ?: ($envVal('DB_USERNAME') ?: '');
 
+$localSslEnabled = filter_var($envVal('DB_LOCAL_SSL') ?: 'false', FILTER_VALIDATE_BOOLEAN);
+$remoteSslEnabled = filter_var($envVal('EDULMS_DB_SSL') ?? 'true', FILTER_VALIDATE_BOOLEAN);
+$remoteSslVerify  = filter_var($envVal('EDULMS_DB_SSL_VERIFY') ?? 'true', FILTER_VALIDATE_BOOLEAN);
+
 $localConnections = [
     'student' => [
         'driver'    => $localDriver,
@@ -53,6 +57,9 @@ $localConnections = [
         'password'  => $localPass,
         'charset'   => 'utf8mb4',
         'collation' => 'utf8mb4_unicode_ci',
+        'ssl'       => [
+            'enabled' => $localSslEnabled,
+        ],
     ],
     'content' => [
         'driver'    => $localDriver,
@@ -63,6 +70,9 @@ $localConnections = [
         'password'  => $localPass,
         'charset'   => 'utf8mb4',
         'collation' => 'utf8mb4_unicode_ci',
+        'ssl'       => [
+            'enabled' => $localSslEnabled,
+        ],
     ],
 ];
 
@@ -76,6 +86,15 @@ $remoteConnections = [
         'password'  => $envVal('EDULMS_STUDENT_DB_PASS') ?? '',
         'charset'   => 'utf8mb4',
         'collation' => 'utf8mb4_unicode_ci',
+        'ssl'       => [
+            'enabled'            => $remoteSslEnabled,
+            'verify_server_cert' => $remoteSslVerify,
+            'ca'                 => $envVal('EDULMS_STUDENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null),
+            'capath'             => $envVal('EDULMS_DB_SSL_CAPATH') ?: null,
+            'cert'               => $envVal('EDULMS_DB_SSL_CERT') ?: null,
+            'key'                => $envVal('EDULMS_DB_SSL_KEY') ?: null,
+            'cipher'             => $envVal('EDULMS_DB_SSL_CIPHER') ?: 'DEFAULT',
+        ],
     ],
     'content' => [
         'driver'    => $envVal('EDULMS_CONTENT_DB_DRIVER') ?: 'mysql',
@@ -86,6 +105,15 @@ $remoteConnections = [
         'password'  => $envVal('EDULMS_CONTENT_DB_PASS') ?? '',
         'charset'   => 'utf8mb4',
         'collation' => 'utf8mb4_unicode_ci',
+        'ssl'       => [
+            'enabled'            => $remoteSslEnabled,
+            'verify_server_cert' => $remoteSslVerify,
+            'ca'                 => $envVal('EDULMS_CONTENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null),
+            'capath'             => $envVal('EDULMS_DB_SSL_CAPATH') ?: null,
+            'cert'               => $envVal('EDULMS_DB_SSL_CERT') ?: null,
+            'key'                => $envVal('EDULMS_DB_SSL_KEY') ?: null,
+            'cipher'             => $envVal('EDULMS_DB_SSL_CIPHER') ?: 'DEFAULT',
+        ],
     ],
 ];
 

@@ -61,6 +61,9 @@ if ($command === 'health') {
 
             $ver = (string)$pdo->query("SELECT VERSION()")->fetchColumn();
             $tz  = (string)$pdo->query("SELECT @@session.time_zone")->fetchColumn();
+            $sslRow = $pdo->query("SHOW SESSION STATUS LIKE 'Ssl_cipher'")->fetch(\PDO::FETCH_NUM);
+            $sslCipher = !empty($sslRow[1]) ? (string)$sslRow[1] : 'none';
+            $sslCfgEnabled = !empty($cfg['ssl']['enabled']) ? 'required' : 'disabled';
             $tblCount = (int)$pdo->query("
                 SELECT COUNT(*) FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
@@ -82,8 +85,8 @@ if ($command === 'health') {
             }
 
             echo "[OK]   [{$role}] db=" . ($cfg['database'] ?? '') . " host=" . ($cfg['host'] ?? '')
-                . " latency={$latencyMs}ms mysql={$ver} tz={$tz} tables={$tblCount}"
-                . " migrations={$migCount} non_unicode_tables={$nonUnicode}\n";
+                . " latency={$latencyMs}ms mysql={$ver} tz={$tz} tls_cfg={$sslCfgEnabled} ssl_cipher={$sslCipher}"
+                . " tables={$tblCount} migrations={$migCount} non_unicode_tables={$nonUnicode}\n";
 
             if ($nonUnicode > 0 || !$hasMigTable) {
                 echo "       [WARN] Run `php database/migrate.php --role={$role} --target={$targetToCheck}`\n";

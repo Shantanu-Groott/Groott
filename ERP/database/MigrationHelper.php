@@ -70,6 +70,30 @@ final class MigrationHelper
         $pdo->exec("ALTER TABLE `{$table}` {$kind} `{$indexName}` ({$columnsSql})");
     }
 
+    public static function hasEquivalentForeignKey(
+        PDO $pdo,
+        string $table,
+        string $column,
+        string $refTable,
+        string $refColumn = 'id'
+    ): bool {
+        $stmt = $pdo->prepare("
+            SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = :tbl
+              AND COLUMN_NAME = :col
+              AND REFERENCED_TABLE_NAME = :rtbl
+              AND REFERENCED_COLUMN_NAME = :rcol
+        ");
+        $stmt->execute([
+            'tbl'  => $table,
+            'col'  => $column,
+            'rtbl' => $refTable,
+            'rcol' => $refColumn,
+        ]);
+        return (int)$stmt->fetchColumn() > 0;
+    }
+
     public static function addForeignKeyIfMissing(
         PDO $pdo,
         string $table,
@@ -83,7 +107,9 @@ final class MigrationHelper
         if (!self::hasTable($pdo, $table) || !self::hasTable($pdo, $refTable)) {
             return;
         }
-        if (self::hasForeignKey($pdo, $table, $constraintName)) {
+        if (self::hasForeignKey($pdo, $table, $constraintName)
+            || self::hasEquivalentForeignKey($pdo, $table, $column, $refTable, $refColumn)
+        ) {
             return;
         }
         $pdo->exec("

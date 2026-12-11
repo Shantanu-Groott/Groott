@@ -90,18 +90,14 @@ final class Db
             $config['charset'] ?? 'utf8mb4'
         );
 
-        $defaultOptions = [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            PDO::ATTR_EMULATE_PREPARES   => false,
-        ];
+        $pdoOptions = self::buildPdoOptions($config, $options);
 
         try {
             $pdo = new PDO(
                 $dsn,
                 $username,
                 (string)($config['password'] ?? ''),
-                !empty($options) ? $options : $defaultOptions
+                $pdoOptions
             );
             $pdo->exec("SET time_zone = '+00:00'");
             return $pdo;
@@ -109,5 +105,55 @@ final class Db
             error_log('EduLMS student DB connection error [' . $database . ']: ' . $e->getMessage());
             throw new \RuntimeException('Database connection failed. Please verify server configuration.');
         }
+    }
+
+    /**
+     * Merge base PDO options with explicit TLS/SSL attributes when enabled in target config.
+     */
+    public static function buildPdoOptions(array $connConfig, array $baseOptions = []): array
+    {
+        $resolved = !empty($baseOptions) ? $baseOptions : [
+            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES   => false,
+        ];
+
+        $ssl = $connConfig['ssl'] ?? [];
+        if (empty($ssl['enabled'])) {
+            return $resolved;
+        }
+
+        if (defined('PDO::MYSQL_ATTR_SSL_CIPHER')) {
+            $resolved[PDO::MYSQL_ATTR_SSL_CIPHER] = !empty($ssl['cipher']) ? (string)$ssl['cipher'] : 'DEFAULT';
+        }
+
+        $ca = !empty($ssl['ca']) ? (string)$ssl['ca'] : null;
+        if ($ca === null) {
+            foreach (['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem'] as $sysCa) {
+                if (@is_file($sysCa)) {
+                    $ca = $sysCa;
+                    break;
+                }
+            }
+        }
+        if ($ca !== null && defined('PDO::MYSQL_ATTR_SSL_CA')) {
+            $resolved[PDO::MYSQL_ATTR_SSL_CA] = $ca;
+        }
+        if (!empty($ssl['capath']) && defined('PDO::MYSQL_ATTR_SSL_CAPATH')) {
+            $resolved[PDO::MYSQL_ATTR_SSL_CAPATH] = (string)$ssl['capath'];
+        }
+        if (!empty($ssl['cert']) && defined('PDO::MYSQL_ATTR_SSL_CERT')) {
+            $resolved[PDO::MYSQL_ATTR_SSL_CERT] = (string)$ssl['cert'];
+        }
+        if (!empty($ssl['key']) && defined('PDO::MYSQL_ATTR_SSL_KEY')) {
+            $resolved[PDO::MYSQL_ATTR_SSL_KEY] = (string)$ssl['key'];
+        }
+        if (defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
+            $resolved[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = array_key_exists('verify_server_cert', $ssl)
+                ? (bool)$ssl['verify_server_cert']
+                : ($ca !== null || !empty($ssl['capath']));
+        }
+
+        return $resolved;
     }
 }

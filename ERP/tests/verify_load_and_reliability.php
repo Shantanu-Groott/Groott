@@ -228,6 +228,36 @@ $colJoinCount = (int)$cdb->query("
 ")->fetchColumn();
 check($colJoinCount >= 1, 'Content online_exams <-> curricula JOIN succeeds with unified collation');
 
+$oeqFkRows = $cdb->query("
+    SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'online_exam_questions'
+      AND COLUMN_NAME = 'exam_id'
+      AND REFERENCED_TABLE_NAME = 'online_exams'
+")->fetchAll(PDO::FETCH_COLUMN);
+check(count($oeqFkRows) === 1 && $oeqFkRows[0] === 'fk_oeq_exam', 'online_exam_questions.exam_id has strictly 1 FK (fk_oeq_exam, no duplicates)');
+
+$unbackfilledCount = (int)$sdb->query("
+    SELECT (SELECT COUNT(*) FROM student_enrollments WHERE content_uid IS NULL OR course_title_snapshot IS NULL)
+         + (SELECT COUNT(*) FROM student_lesson_progress WHERE content_uid IS NULL)
+         + (SELECT COUNT(*) FROM assessment_submissions WHERE content_uid IS NULL OR assignment_title_snapshot IS NULL)
+         + (SELECT COUNT(*) FROM online_exam_attempts WHERE content_uid IS NULL OR exam_title_snapshot IS NULL OR questions_snapshot_json IS NULL)
+")->fetchColumn();
+check($unbackfilledCount === 0, 'All student enrollments, lesson progress, submissions & exam attempts backfilled with content_uid & snapshots');
+
+$dbCfg = require ROOT_PATH . '/config/database.php';
+$remoteStudentOpts = Db::buildPdoOptions($dbCfg['targets']['remote']['student'], $dbCfg['options']);
+$remoteContentOpts = Db::buildPdoOptions($dbCfg['targets']['remote']['content'], $dbCfg['options']);
+$localStudentOpts  = Db::buildPdoOptions($dbCfg['targets']['local']['student'], $dbCfg['options']);
+check(
+    !empty($dbCfg['targets']['remote']['student']['ssl']['enabled'])
+    && !empty($dbCfg['targets']['remote']['content']['ssl']['enabled'])
+    && isset($remoteStudentOpts[PDO::MYSQL_ATTR_SSL_CIPHER], $remoteContentOpts[PDO::MYSQL_ATTR_SSL_CIPHER])
+    && isset($remoteStudentOpts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT], $remoteContentOpts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT])
+    && !isset($localStudentOpts[PDO::MYSQL_ATTR_SSL_CIPHER]),
+    'Remote DB targets explicitly configure PDO TLS/SSL options while local target remains unaffected'
+);
+
 // 2. Security, Redaction, Pagination & Caching
 fwrite(STDOUT, "\n[2/5] Logging, Redaction, Caching & Pagination\n");
 Logger::security('test.redaction_check', ['password' => 'SuperSecret123', '_csrf' => 'abc', 'safe' => 'ok']);
