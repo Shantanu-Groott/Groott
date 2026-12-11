@@ -245,17 +245,23 @@ $unbackfilledCount = (int)$sdb->query("
 ")->fetchColumn();
 check($unbackfilledCount === 0, 'All student enrollments, lesson progress, submissions & exam attempts backfilled with content_uid & snapshots');
 
+$prevS = getenv('EDULMS_STUDENT_DB_HOST');
+$prevC = getenv('EDULMS_CONTENT_DB_HOST');
+putenv('EDULMS_STUDENT_DB_HOST=db.remote.example.com');
+putenv('EDULMS_CONTENT_DB_HOST=db-content.remote.example.com');
 $dbCfg = require ROOT_PATH . '/config/database.php';
 $remoteStudentOpts = Db::buildPdoOptions($dbCfg['targets']['remote']['student'], $dbCfg['options']);
 $remoteContentOpts = Db::buildPdoOptions($dbCfg['targets']['remote']['content'], $dbCfg['options']);
 $localStudentOpts  = Db::buildPdoOptions($dbCfg['targets']['local']['student'], $dbCfg['options']);
+putenv($prevS === false ? 'EDULMS_STUDENT_DB_HOST' : 'EDULMS_STUDENT_DB_HOST=' . $prevS);
+putenv($prevC === false ? 'EDULMS_CONTENT_DB_HOST' : 'EDULMS_CONTENT_DB_HOST=' . $prevC);
 check(
     !empty($dbCfg['targets']['remote']['student']['ssl']['enabled'])
     && !empty($dbCfg['targets']['remote']['content']['ssl']['enabled'])
     && isset($remoteStudentOpts[PDO::MYSQL_ATTR_SSL_CIPHER], $remoteContentOpts[PDO::MYSQL_ATTR_SSL_CIPHER])
     && isset($remoteStudentOpts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT], $remoteContentOpts[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT])
     && !isset($localStudentOpts[PDO::MYSQL_ATTR_SSL_CIPHER]),
-    'Remote DB targets explicitly configure PDO TLS/SSL options while local target remains unaffected'
+    'Remote DB targets explicitly configure PDO TLS/SSL options for remote hosts while local target remains unaffected'
 );
 
 // 2. Security, Redaction, Pagination & Caching

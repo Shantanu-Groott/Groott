@@ -4,6 +4,9 @@ declare(strict_types=1);
 use Database\MigrationHelper;
 
 return static function (PDO $pdo): void {
+    // Convert any pre-existing tables (e.g. latin1_swedish_ci on remote) before creating FK-linked baseline tables
+    MigrationHelper::convertDatabaseAndTablesToUnicodeCi($pdo);
+
     // Baseline student schema from canonical database/schema.sql (CREATE TABLE IF NOT EXISTS)
     $schemaPath = ROOT_PATH . '/database/schema.sql';
     runSqlMigration($pdo, $schemaPath);

@@ -43,9 +43,23 @@ $localPort   = $envVal('DB_LOCAL_PORT') ?: ($envVal('DB_PORT') ?: '3306');
 $localDriver = $envVal('DB_LOCAL_DRIVER') ?: ($envVal('DB_CONNECTION') ?: 'mysql');
 $localUser   = $envVal('DB_LOCAL_USER') ?: ($envVal('DB_USERNAME') ?: '');
 
+$isLoopbackHost = static function (string $h): bool {
+    $norm = strtolower(trim($h));
+    return $norm === '' || $norm === 'localhost' || $norm === '127.0.0.1' || $norm === '::1';
+};
+
 $localSslEnabled = filter_var($envVal('DB_LOCAL_SSL') ?: 'false', FILTER_VALIDATE_BOOLEAN);
-$remoteSslEnabled = filter_var($envVal('EDULMS_DB_SSL') ?? 'true', FILTER_VALIDATE_BOOLEAN);
-$remoteSslVerify  = filter_var($envVal('EDULMS_DB_SSL_VERIFY') ?? 'true', FILTER_VALIDATE_BOOLEAN);
+
+$remoteStudentHost = $envVal('EDULMS_STUDENT_DB_HOST') ?: '';
+$remoteContentHost = $envVal('EDULMS_CONTENT_DB_HOST') ?: '';
+$remoteSslOverride = $envVal('EDULMS_DB_SSL');
+$remoteStudentSslEnabled = $remoteSslOverride !== null
+    ? filter_var($remoteSslOverride, FILTER_VALIDATE_BOOLEAN)
+    : !$isLoopbackHost($remoteStudentHost);
+$remoteContentSslEnabled = $remoteSslOverride !== null
+    ? filter_var($remoteSslOverride, FILTER_VALIDATE_BOOLEAN)
+    : !$isLoopbackHost($remoteContentHost);
+$remoteSslVerify = filter_var($envVal('EDULMS_DB_SSL_VERIFY') ?? 'true', FILTER_VALIDATE_BOOLEAN);
 
 $localConnections = [
     'student' => [
@@ -79,7 +93,7 @@ $localConnections = [
 $remoteConnections = [
     'student' => [
         'driver'    => $envVal('EDULMS_STUDENT_DB_DRIVER') ?: 'mysql',
-        'host'      => $envVal('EDULMS_STUDENT_DB_HOST') ?: '',
+        'host'      => $remoteStudentHost,
         'port'      => $envVal('EDULMS_STUDENT_DB_PORT') ?: '3306',
         'database'  => $envVal('EDULMS_STUDENT_DB_NAME') ?: '',
         'username'  => $envVal('EDULMS_STUDENT_DB_USER') ?: '',
@@ -87,7 +101,7 @@ $remoteConnections = [
         'charset'   => 'utf8mb4',
         'collation' => 'utf8mb4_unicode_ci',
         'ssl'       => [
-            'enabled'            => $remoteSslEnabled,
+            'enabled'            => $remoteStudentSslEnabled,
             'verify_server_cert' => $remoteSslVerify,
             'ca'                 => $envVal('EDULMS_STUDENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null),
             'capath'             => $envVal('EDULMS_DB_SSL_CAPATH') ?: null,
@@ -98,7 +112,7 @@ $remoteConnections = [
     ],
     'content' => [
         'driver'    => $envVal('EDULMS_CONTENT_DB_DRIVER') ?: 'mysql',
-        'host'      => $envVal('EDULMS_CONTENT_DB_HOST') ?: '',
+        'host'      => $remoteContentHost,
         'port'      => $envVal('EDULMS_CONTENT_DB_PORT') ?: '3306',
         'database'  => $envVal('EDULMS_CONTENT_DB_NAME') ?: '',
         'username'  => $envVal('EDULMS_CONTENT_DB_USER') ?: '',
@@ -106,7 +120,7 @@ $remoteConnections = [
         'charset'   => 'utf8mb4',
         'collation' => 'utf8mb4_unicode_ci',
         'ssl'       => [
-            'enabled'            => $remoteSslEnabled,
+            'enabled'            => $remoteContentSslEnabled,
             'verify_server_cert' => $remoteSslVerify,
             'ca'                 => $envVal('EDULMS_CONTENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null),
             'capath'             => $envVal('EDULMS_DB_SSL_CAPATH') ?: null,
