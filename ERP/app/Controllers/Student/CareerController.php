@@ -5,6 +5,7 @@ namespace App\Controllers\Student;
 
 use App\Core\Csrf;
 use App\Core\Database;
+use App\Core\Paginator;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
@@ -13,40 +14,40 @@ use App\Core\View;
 use App\Models\ContentCatalog;
 use App\Models\Student;
 use App\Services\AuditService;
+use App\Services\Logger;
 
 class CareerController
 {
     public function openings(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
         $studentId = (int)$student['id'];
         $search = trim((string)$request->input('q', ''));
 
-        // Read directly from groott_o1_content.career_openings (single source of truth)
         $rawOpenings = ContentCatalog::getCareerOpenings($search);
+        $contentAvailable = ContentCatalog::isAvailable();
 
         $db = Database::getConnection();
         $appliedMap = [];
+        $allAppliedRows = [];
         try {
-            $appStmt = $db->prepare('SELECT job_opening_id, status, applied_at FROM job_applications WHERE student_id = :sid');
+            $appStmt = $db->prepare('SELECT * FROM job_applications WHERE student_id = :sid');
             $appStmt->execute(['sid' => $studentId]);
-            foreach ($appStmt->fetchAll() as $app) {
+            $allAppliedRows = $appStmt->fetchAll();
+            foreach ($allAppliedRows as $app) {
                 $appliedMap[(int)$app['job_opening_id']] = $app;
             }
         } catch (\Throwable $e) {
-            error_log('CareerController::openings applications lookup failed: ' . $e->getMessage());
+            Logger::error('career.openings_apps_fetch_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
         }
 
-        $openings = array_map(static function (array $op) use ($appliedMap): array {
+        $seenIds = [];
+        $openings = array_map(static function (array $op) use ($appliedMap, &$seenIds): array {
+            $opId = (int)$op['id'];
+            $seenIds[$opId] = true;
             $titleLower = strtolower((string)$op['title']);
             $typeLower = strtolower((string)($op['employment_type'] ?? ''));
 
@@ -64,7 +65,6 @@ class CareerController
                 $icon = 'desktop';
             }
 
-            $opId = (int)$op['id'];
             $op['category'] = $category;
             $op['role_label'] = $roleLabel;
             $op['icon_type'] = $icon;
@@ -77,6 +77,39 @@ class CareerController
             return $op;
         }, $rawOpenings);
 
+        // Include snapshot cards for applied jobs even if the opening was archived/closed or Content DB is down
+        foreach ($allAppliedRows as $app) {
+            $jid = (int)$app['job_opening_id'];
+            if (isset($seenIds[$jid])) {
+                continue;
+            }
+            $titleSnap = (string)($app['opening_title_snapshot'] ?: ('Archived Opportunity #' . $jid));
+            $compSnap  = (string)($app['company_name_snapshot'] ?: 'Partner Organization');
+            if ($search !== '' && !str_contains(strtolower($titleSnap . ' ' . $compSnap), strtolower($search))) {
+                continue;
+            }
+            $openings[] = [
+                'id'                 => $jid,
+                'title'              => $titleSnap,
+                'company_name'       => $compSnap,
+                'employment_type'    => (string)($app['employment_type_snapshot'] ?: 'Opportunity'),
+                'location'           => (string)($app['location_snapshot'] ?: 'Remote'),
+                'description'        => 'Application history preserved from snapshot.',
+                'skills'             => '',
+                'deadline'           => 'Closed / Archived',
+                'application_email'  => 'careers@kalavanta.edu',
+                'status'             => 'closed',
+                'category'           => 'full-time',
+                'role_label'         => (string)($app['employment_type_snapshot'] ?: 'Archived'),
+                'icon_type'          => 'desktop',
+                'has_applied'        => true,
+                'application_status' => $app['status'] ?? 'submitted',
+                'applied_at'         => $app['applied_at'] ?? null,
+            ];
+        }
+
+        $pagination = Paginator::paginate($openings, max(1, (int)$request->input('page', 1)), 12);
+
         View::render('student.openings', [
             'title'             => 'Openings - Kalavanta Edutech',
             'headerTitle'       => 'Openings',
@@ -84,8 +117,10 @@ class CareerController
             'headerIcon'        => '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
             'searchPlaceholder' => 'Search openings, companies, skills...',
             'student'           => $student,
-            'openings'          => $openings,
+            'openings'          => $pagination['items'],
+            'pagination'        => $pagination,
             'search'            => $search,
+            'contentAvailable'  => $contentAvailable,
         ], 'student');
     }
 
@@ -96,13 +131,12 @@ class CareerController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $jobId = (int)$request->input('job_id', 0);
         $email = trim((string)$request->input('applicant_email', ''));
@@ -127,26 +161,42 @@ class CareerController
         }
 
         $db = Database::getConnection();
-        $dupStmt = $db->prepare('SELECT id FROM job_applications WHERE job_opening_id = :jid AND student_id = :sid LIMIT 1');
-        $dupStmt->execute(['jid' => $jobId, 'sid' => $studentId]);
-        if ($dupStmt->fetch()) {
-            $response->json(['success' => false, 'message' => 'You have already applied for this opportunity.'], 409);
+        try {
+            $ins = $db->prepare("
+                INSERT INTO job_applications (
+                    job_opening_id, content_uid, student_id,
+                    opening_title_snapshot, company_name_snapshot, employment_type_snapshot, location_snapshot,
+                    applicant_email, portfolio_url, cover_note, status
+                )
+                VALUES (
+                    :jid, :cuid, :sid,
+                    :tsnap, :csnap, :etSnap, :locSnap,
+                    :email, :url, :note, 'submitted'
+                )
+            ");
+            $ins->execute([
+                'jid'     => $jobId,
+                'cuid'    => $job['external_uid'] ?? null,
+                'sid'     => $studentId,
+                'tsnap'   => mb_substr((string)$job['title'], 0, 255),
+                'csnap'   => mb_substr((string)$job['company_name'], 0, 255),
+                'etSnap'  => mb_substr((string)($job['employment_type'] ?? ''), 0, 128),
+                'locSnap' => mb_substr((string)($job['location'] ?? ''), 0, 255),
+                'email'   => mb_strtolower($email),
+                'url'     => ($portfolioUrl !== null && $portfolioUrl !== '') ? mb_substr($portfolioUrl, 0, 255) : null,
+                'note'    => $coverNote !== '' ? $coverNote : null,
+            ]);
+            $appId = (int)$db->lastInsertId();
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '23000') {
+                $response->json(['success' => false, 'message' => 'You have already applied for this opportunity.'], 409);
+                return;
+            }
+            Logger::error('career.apply_opening_failed', ['student_id' => $studentId, 'job_id' => $jobId, 'error' => $e->getMessage()]);
+            $response->json(['success' => false, 'message' => 'Unable to record application right now.'], 500);
             return;
         }
 
-        $ins = $db->prepare("
-            INSERT INTO job_applications (job_opening_id, student_id, applicant_email, portfolio_url, cover_note, status)
-            VALUES (:jid, :sid, :email, :url, :note, 'submitted')
-        ");
-        $ins->execute([
-            'jid'   => $jobId,
-            'sid'   => $studentId,
-            'email' => mb_strtolower($email),
-            'url'   => ($portfolioUrl !== null && $portfolioUrl !== '') ? mb_substr($portfolioUrl, 0, 255) : null,
-            'note'  => $coverNote !== '' ? $coverNote : null,
-        ]);
-
-        $appId = (int)$db->lastInsertId();
         AuditService::log($userId, 'opening.applied', 'job_application', $appId, ['job_opening_id' => $jobId, 'title' => $job['title']]);
 
         $response->json([
@@ -158,35 +208,34 @@ class CareerController
 
     public function projects(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
         $studentId = (int)$student['id'];
         $search = trim((string)$request->input('q', ''));
 
-        // Read directly from groott_o1_content.company_projects (single source of truth)
         $rawProjects = ContentCatalog::getCompanyProjects($search);
+        $contentAvailable = ContentCatalog::isAvailable();
 
         $db = Database::getConnection();
         $joinedMap = [];
+        $allJoinedRows = [];
         try {
-            $pStmt = $db->prepare('SELECT project_id, status, collaboration_mode, applied_at FROM project_applications WHERE student_id = :sid');
+            $pStmt = $db->prepare('SELECT * FROM project_applications WHERE student_id = :sid');
             $pStmt->execute(['sid' => $studentId]);
-            foreach ($pStmt->fetchAll() as $pa) {
+            $allJoinedRows = $pStmt->fetchAll();
+            foreach ($allJoinedRows as $pa) {
                 $joinedMap[(int)$pa['project_id']] = $pa;
             }
         } catch (\Throwable $e) {
-            error_log('CareerController::projects applications lookup failed: ' . $e->getMessage());
+            Logger::error('career.projects_apps_fetch_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
         }
 
-        $projects = array_map(static function (array $pr) use ($joinedMap): array {
+        $seenIds = [];
+        $projects = array_map(static function (array $pr) use ($joinedMap, &$seenIds): array {
+            $prId = (int)$pr['id'];
+            $seenIds[$prId] = true;
             $status = strtolower((string)($pr['status'] ?? 'open'));
             $typeLower = strtolower((string)($pr['project_type'] ?? ''));
             $titleLower = strtolower((string)($pr['title'] ?? ''));
@@ -202,7 +251,6 @@ class CareerController
                 $icon = 'database';
             }
 
-            $prId = (int)$pr['id'];
             $pr['category'] = $category;
             $pr['category_label'] = $categoryLabel;
             $pr['icon_type'] = $icon;
@@ -213,6 +261,39 @@ class CareerController
             return $pr;
         }, $rawProjects);
 
+        // Snapshot cards for joined projects missing from Content catalog
+        foreach ($allJoinedRows as $pa) {
+            $pid = (int)$pa['project_id'];
+            if (isset($seenIds[$pid])) {
+                continue;
+            }
+            $titleSnap = (string)($pa['project_title_snapshot'] ?: ('Archived Project #' . $pid));
+            $compSnap  = (string)($pa['company_name_snapshot'] ?: 'Sponsor Organization');
+            if ($search !== '' && !str_contains(strtolower($titleSnap . ' ' . $compSnap), strtolower($search))) {
+                continue;
+            }
+            $projects[] = [
+                'id'                 => $pid,
+                'title'              => $titleSnap,
+                'company_name'       => $compSnap,
+                'project_type'       => (string)($pa['project_type_snapshot'] ?: 'Capstone'),
+                'engagement'         => (string)($pa['engagement_snapshot'] ?: 'Recorded Participation'),
+                'location'           => 'Remote',
+                'description'        => 'Project application history preserved from snapshot.',
+                'skills'             => '',
+                'contact_email'      => 'projects@kalavanta.edu',
+                'status'             => 'completed',
+                'category'           => 'past',
+                'category_label'     => 'Past',
+                'icon_type'          => 'database',
+                'is_past'            => true,
+                'has_applied'        => true,
+                'application_status' => $pa['status'] ?? 'pending',
+            ];
+        }
+
+        $pagination = Paginator::paginate($projects, max(1, (int)$request->input('page', 1)), 12);
+
         View::render('student.projects', [
             'title'             => 'Projects - Kalavanta Edutech',
             'headerTitle'       => 'Projects',
@@ -220,8 +301,10 @@ class CareerController
             'headerIcon'        => '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>',
             'searchPlaceholder' => 'Search projects, tech stack, sponsors...',
             'student'           => $student,
-            'projects'          => $projects,
+            'projects'          => $pagination['items'],
+            'pagination'        => $pagination,
             'search'            => $search,
+            'contentAvailable'  => $contentAvailable,
         ], 'student');
     }
 
@@ -232,13 +315,12 @@ class CareerController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $projectId = (int)$request->input('project_id', 0);
         $mode = trim((string)$request->input('collaboration_mode', 'solo'));
@@ -270,26 +352,42 @@ class CareerController
         }
 
         $db = Database::getConnection();
-        $dupStmt = $db->prepare('SELECT id FROM project_applications WHERE project_id = :pid AND student_id = :sid LIMIT 1');
-        $dupStmt->execute(['pid' => $projectId, 'sid' => $studentId]);
-        if ($dupStmt->fetch()) {
-            $response->json(['success' => false, 'message' => 'You have already submitted a request for this project.'], 409);
+        try {
+            $ins = $db->prepare("
+                INSERT INTO project_applications (
+                    project_id, content_uid, student_id,
+                    project_title_snapshot, company_name_snapshot, project_type_snapshot, engagement_snapshot,
+                    collaboration_mode, repo_url, statement, status
+                )
+                VALUES (
+                    :pid, :cuid, :sid,
+                    :tsnap, :csnap, :ptSnap, :engSnap,
+                    :mode, :repo, :stmt, 'pending'
+                )
+            ");
+            $ins->execute([
+                'pid'     => $projectId,
+                'cuid'    => $project['external_uid'] ?? null,
+                'sid'     => $studentId,
+                'tsnap'   => mb_substr((string)$project['title'], 0, 255),
+                'csnap'   => mb_substr((string)$project['company_name'], 0, 255),
+                'ptSnap'  => mb_substr((string)($project['project_type'] ?? ''), 0, 128),
+                'engSnap' => mb_substr((string)($project['engagement'] ?? ''), 0, 255),
+                'mode'    => $mode,
+                'repo'    => ($repoUrl !== null && $repoUrl !== '') ? mb_substr($repoUrl, 0, 255) : null,
+                'stmt'    => $statement !== '' ? $statement : null,
+            ]);
+            $appId = (int)$db->lastInsertId();
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '23000') {
+                $response->json(['success' => false, 'message' => 'You have already submitted a request for this project.'], 409);
+                return;
+            }
+            Logger::error('career.apply_project_failed', ['student_id' => $studentId, 'project_id' => $projectId, 'error' => $e->getMessage()]);
+            $response->json(['success' => false, 'message' => 'Unable to submit project request right now.'], 500);
             return;
         }
 
-        $ins = $db->prepare("
-            INSERT INTO project_applications (project_id, student_id, collaboration_mode, repo_url, statement, status)
-            VALUES (:pid, :sid, :mode, :repo, :stmt, 'pending')
-        ");
-        $ins->execute([
-            'pid'  => $projectId,
-            'sid'  => $studentId,
-            'mode' => $mode,
-            'repo' => ($repoUrl !== null && $repoUrl !== '') ? mb_substr($repoUrl, 0, 255) : null,
-            'stmt' => $statement !== '' ? $statement : null,
-        ]);
-
-        $appId = (int)$db->lastInsertId();
         AuditService::log($userId, 'project.applied', 'project_application', $appId, ['project_id' => $projectId, 'title' => $project['title']]);
 
         $response->json([

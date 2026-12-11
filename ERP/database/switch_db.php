@@ -2,135 +2,149 @@
 declare(strict_types=1);
 
 /**
- * Kalavanta Edutech ERP - Database Environment Switcher & Health Tool
+ * Dual-Database Target Switcher & Health Check CLI Utility
+ * Supports the 2-DB architecture (student + content) in config/database.php.
  *
  * Usage:
- *   php database/switch_db.php status         # Test and display status of both databases
- *   php database/switch_db.php local          # Switch active DB to local (erp / root)
- *   php database/switch_db.php remote         # Switch active DB to remote (groott_o1_student / groott_o1_shantanu)
- *   php database/switch_db.php remove-local   # Switch to remote and remove local testing block
+ *   php database/switch_db.php status
+ *   php database/switch_db.php health
+ *   php database/switch_db.php local
+ *   php database/switch_db.php remote
  */
 
 define('ROOT_PATH', dirname(__DIR__));
+require_once ROOT_PATH . '/app/Core/Env.php';
+\App\Core\Env::load(ROOT_PATH . '/.env');
+require_once ROOT_PATH . '/app/Core/Db.php';
 
-$action = strtolower(trim($argv[1] ?? 'status'));
-$envFile = ROOT_PATH . '/.env';
+$command = strtolower(trim($argv[1] ?? 'status'));
+$envPath = ROOT_PATH . '/.env';
 
-if (!file_exists($envFile)) {
-    echo "[-] Error: .env file not found at {$envFile}\n";
+if ($command === 'status') {
+    $config = require ROOT_PATH . '/config/database.php';
+    $activeTarget = $config['target'] ?? 'local';
+
+    echo "==================================================\n";
+    echo "Kalavanta 2-DB Status (active target: {$activeTarget})\n";
+    echo "==================================================\n";
+
+    foreach (['student', 'content'] as $role) {
+        $c = $config['roles'][$role] ?? [];
+        echo "  [{$role}]\n";
+        echo "    Host     : " . ($c['host'] ?? '') . ':' . ($c['port'] ?? 3306) . "\n";
+        echo "    Database : " . ($c['database'] ?? '') . "\n";
+        echo "    Username : " . ($c['username'] ?? '') . "\n";
+        echo "    Charset  : " . ($c['charset'] ?? 'utf8mb4') . "\n";
+    }
+    echo "--------------------------------------------------\n";
+    exit(0);
+}
+
+if ($command === 'health') {
+    $config = require ROOT_PATH . '/config/database.php';
+    $activeTarget = $config['target'] ?? 'local';
+    $targetToCheck = isset($argv[2]) && isset($config['targets'][strtolower($argv[2])])
+        ? strtolower($argv[2])
+        : $activeTarget;
+
+    echo "==================================================\n";
+    echo "Kalavanta 2-DB Health Check (target: {$targetToCheck})\n";
+    echo "==================================================\n";
+
+    $overallOk = true;
+    foreach (['student', 'content'] as $role) {
+        $cfg = $config['targets'][$targetToCheck][$role] ?? [];
+        $t0 = microtime(true);
+        try {
+            $pdo = \App\Core\Db::connection($role, $targetToCheck);
+            $latencyMs = round((microtime(true) - $t0) * 1000, 1);
+
+            $ver = (string)$pdo->query("SELECT VERSION()")->fetchColumn();
+            $tz  = (string)$pdo->query("SELECT @@session.time_zone")->fetchColumn();
+            $tblCount = (int)$pdo->query("
+                SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
+            ")->fetchColumn();
+
+            $nonUnicode = (int)$pdo->query("
+                SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
+                  AND TABLE_COLLATION != 'utf8mb4_unicode_ci'
+            ")->fetchColumn();
+
+            $migCount = 0;
+            $hasMigTable = (int)$pdo->query("
+                SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'schema_migrations'
+            ")->fetchColumn() > 0;
+            if ($hasMigTable) {
+                $migCount = (int)$pdo->query("SELECT COUNT(*) FROM schema_migrations")->fetchColumn();
+            }
+
+            echo "[OK]   [{$role}] db=" . ($cfg['database'] ?? '') . " host=" . ($cfg['host'] ?? '')
+                . " latency={$latencyMs}ms mysql={$ver} tz={$tz} tables={$tblCount}"
+                . " migrations={$migCount} non_unicode_tables={$nonUnicode}\n";
+
+            if ($nonUnicode > 0 || !$hasMigTable) {
+                echo "       [WARN] Run `php database/migrate.php --role={$role} --target={$targetToCheck}`\n";
+            }
+        } catch (\Throwable $e) {
+            $overallOk = false;
+            echo "[FAIL] [{$role}] db=" . ($cfg['database'] ?? '') . " host=" . ($cfg['host'] ?? '')
+                . " error: " . $e->getMessage() . "\n";
+        }
+    }
+
+    exit($overallOk ? 0 : 1);
+}
+
+if (!in_array($command, ['local', 'remote'], true)) {
+    echo "Usage: php database/switch_db.php [status|health [local|remote]|local|remote]\n";
     exit(1);
 }
 
-// Function to read .env into array
-function loadEnvLines(string $path): array {
-    return file($path, FILE_IGNORE_NEW_LINES);
+if (!file_exists($envPath)) {
+    fwrite(STDERR, "ERROR: .env file not found at {$envPath}\n");
+    exit(1);
 }
 
-// Function to update a key in .env
-function updateEnvKey(string $path, string $key, string $value): void {
-    $lines = loadEnvLines($path);
-    $found = false;
-    $newLines = [];
+// Verify connectivity for BOTH student and content on the requested target before switching
+$config = require ROOT_PATH . '/config/database.php';
+echo "Verifying connectivity to '{$command}' 2-DB target before updating .env...\n";
 
-    foreach ($lines as $line) {
-        if (preg_match("/^\s*{$key}\s*=/", $line)) {
-            $newLines[] = "{$key}={$value}";
-            $found = true;
-        } else {
-            $newLines[] = $line;
-        }
+foreach (['student', 'content'] as $role) {
+    $targetCfg = $config['targets'][$command][$role] ?? null;
+    if (!$targetCfg || empty($targetCfg['database']) || empty($targetCfg['username'])) {
+        fwrite(STDERR, "ERROR: Missing {$command}.{$role} credentials in .env\n");
+        exit(1);
     }
-
-    if (!$found) {
-        $newLines[] = "{$key}={$value}";
-    }
-
-    file_put_contents($path, implode("\n", $newLines) . "\n");
-}
-
-// Function to test a connection configuration
-function testDb(string $label, array $cfg): void {
-    echo "[*] Testing {$label} connection...\n";
-    echo "    Host: {$cfg['host']}:{$cfg['port']}\n";
-    echo "    Database: {$cfg['database']}\n";
-    echo "    User: {$cfg['username']}\n";
 
     try {
-        $dsn = "mysql:host={$cfg['host']};port={$cfg['port']};dbname={$cfg['database']};charset=utf8mb4";
-        $pdo = new PDO($dsn, $cfg['username'], $cfg['password'], [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_TIMEOUT => 3,
-        ]);
-        $dbName = $pdo->query("SELECT DATABASE()")->fetchColumn();
-        $tables = $pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN);
-        $userCount = $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
-
-        echo "    [+] SUCCESS: Connected to '{$dbName}'!\n";
-        echo "    [+] Tables: " . count($tables) . " | Registered Users: {$userCount}\n\n";
+        \App\Core\Db::connection($role, $command);
+        echo "  [OK] {$role} ({$targetCfg['database']} @ {$targetCfg['host']})\n";
     } catch (\Throwable $e) {
-        echo "    [-] FAILED: " . $e->getMessage() . "\n\n";
+        fwrite(STDERR, "  [FAIL] Cannot connect to {$command}.{$role}: " . $e->getMessage() . "\n");
+        fwrite(STDERR, "Aborting .env update to prevent broken configuration.\n");
+        exit(1);
     }
 }
 
-// Bootstrap environment
-if (file_exists($envFile)) {
-    $lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    foreach ($lines as $line) {
-        $line = trim($line);
-        if ($line === '' || str_starts_with($line, '#')) continue;
-        if (str_contains($line, '=')) {
-            [$k, $v] = explode('=', $line, 2);
-            $k = trim($k);
-            $v = trim($v, " \t\n\r\0\x0B\"'");
-            putenv("{$k}={$v}");
-            $_ENV[$k] = $v;
-            $_SERVER[$k] = $v;
-        }
-    }
+$envContent = file_get_contents($envPath);
+if ($envContent === false) {
+    fwrite(STDERR, "ERROR: Failed to read .env\n");
+    exit(1);
 }
 
-$config = require ROOT_PATH . '/config/database.php';
-
-switch ($action) {
-    case 'local':
-        updateEnvKey($envFile, 'DB_TARGET', 'local');
-        echo "========================================================\n";
-        echo " Switched Active Database Target to: LOCAL (erp / root)\n";
-        echo "========================================================\n\n";
-        testDb('LOCAL (erp / root)', $config['connections']['local']);
-        break;
-
-    case 'remote':
-        updateEnvKey($envFile, 'DB_TARGET', 'remote');
-        echo "========================================================\n";
-        echo " Switched Active Database Target to: REMOTE (Deployment)\n";
-        echo "========================================================\n\n";
-        testDb('REMOTE (Deployment)', $config['connections']['remote']);
-        break;
-
-    case 'remove-local':
-        updateEnvKey($envFile, 'DB_TARGET', 'remote');
-        echo "========================================================\n";
-        echo " Preparing for Deployment: Removed Local Target\n";
-        echo "========================================================\n";
-        echo "[+] Set DB_TARGET=remote in .env\n";
-        echo "[+] The application will now strictly use the remote deployment database.\n";
-        echo "[+] To permanently remove the local testing code from PHP:\n";
-        echo "    Simply delete the marked [LOCAL INTEGRATION BLOCK] inside config/database.php.\n\n";
-        testDb('REMOTE (Deployment)', $config['connections']['remote']);
-        break;
-
-    case 'status':
-    default:
-        $activeTarget = strtoupper($config['target'] ?? 'UNKNOWN');
-        echo "========================================================\n";
-        echo " Database Environment Status | ACTIVE: [{$activeTarget}]\n";
-        echo "========================================================\n\n";
-        testDb('LOCAL DB [erp / root]', $config['connections']['local']);
-        testDb('REMOTE DB [groott_o1_student / groott_o1_shantanu]', $config['connections']['remote']);
-        echo "Commands to switch:\n";
-        echo "  php database/switch_db.php local   # Switch to local erp/root\n";
-        echo "  php database/switch_db.php remote  # Switch to remote deployment\n";
-        echo "  php database/switch_db.php remove-local # Remove local and use remote exclusively\n";
-        break;
+if (preg_match('/^DB_TARGET=.*$/m', $envContent)) {
+    $envContent = (string)preg_replace('/^DB_TARGET=.*$/m', "DB_TARGET={$command}", $envContent);
+} else {
+    $envContent = rtrim($envContent) . "\nDB_TARGET={$command}\n";
 }
+
+if (file_put_contents($envPath, $envContent) === false) {
+    fwrite(STDERR, "ERROR: Failed to write .env\n");
+    exit(1);
+}
+
+echo "[SUCCESS] Switched active 2-DB target to: {$command}\n";
+exit(0);

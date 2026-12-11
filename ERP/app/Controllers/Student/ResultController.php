@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Controllers\Student;
 
+use App\Core\Paginator;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
@@ -14,14 +15,8 @@ class ResultController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
 
@@ -173,6 +168,8 @@ class ResultController
             $termDelta = round($examSeries[$n - 1]['score'] - $examSeries[$n - 2]['score'], 1);
         }
 
+        $pagination = Paginator::paginate($processedMarks, max(1, (int)$request->input('page', 1)), 15);
+
         View::render('student.results', [
             'title'             => 'Exam Grades - Kalavanta Edutech',
             'headerTitle'       => 'Exam Grades',
@@ -180,7 +177,8 @@ class ResultController
             'headerIcon'        => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" /></svg>',
             'searchPlaceholder' => 'Search exams...',
             'student'           => $student,
-            'marks'             => $processedMarks,
+            'marks'             => $pagination['items'],
+            'pagination'        => $pagination,
             'totalExams'        => $totalExams,
             'overallPercentage' => $overallPercentage,
             'highestScore'      => $highest,

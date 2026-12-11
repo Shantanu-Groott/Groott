@@ -16,17 +16,12 @@ class FeeController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
         $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $rawFees = Fee::getByStudent($studentId);
         $payments = Fee::getPaymentsByStudent($studentId);
@@ -102,13 +97,12 @@ class FeeController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $feeId = (int)$request->input('fee_id', 0);
         $amount = round((float)$request->input('amount', 0), 2);
@@ -132,32 +126,21 @@ class FeeController
             return;
         }
 
-        $verifiedPaid = (float)$fee['paid_amount'];
-        $pendingVer = (float)($fee['pending_amount'] ?? 0.0);
-        $remainingUnverified = max(0.0, round((float)$fee['amount'] - $verifiedPaid - $pendingVer, 2));
-        if ($remainingUnverified <= 0.0) {
-            $response->json([
-                'success' => false,
-                'message' => 'This invoice is already settled or has payments awaiting verification.',
-            ], 409);
-            return;
-        }
-        if ($amount > ($remainingUnverified + 0.01)) {
-            $response->json([
-                'success' => false,
-                'message' => 'Amount exceeds remaining unsubmitted balance of ₹' . number_format($remainingUnverified, 2) . '.',
-            ], 422);
-            return;
-        }
-
         $txnRef = $rawRef !== '' ? mb_substr($rawRef, 0, 80) : ('PEND-' . strtoupper(bin2hex(random_bytes(4))));
-        $paymentId = Fee::submitPendingPayment(
-            $feeId,
-            $amount,
-            $method,
-            $txnRef,
-            $notes !== '' ? mb_substr($notes, 0, 255) : null
-        );
+        try {
+            $paymentId = Fee::submitPendingPayment(
+                $feeId,
+                $amount,
+                $method,
+                $txnRef,
+                $notes !== '' ? mb_substr($notes, 0, 255) : null
+            );
+        } catch (\RuntimeException $e) {
+            $code = (int)$e->getCode();
+            $httpCode = in_array($code, [404, 409, 422], true) ? $code : 422;
+            $response->json(['success' => false, 'message' => $e->getMessage()], $httpCode);
+            return;
+        }
 
         AuditService::log($userId, 'fee.payment.submitted', 'fee_payment', $paymentId, [
             'fee_id'  => $feeId,

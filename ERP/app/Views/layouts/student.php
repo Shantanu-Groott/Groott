@@ -658,6 +658,13 @@
                 </div>
             <?php endif; ?>
 
+            <?php if ((isset($contentAvailable) && $contentAvailable === false) || !empty($contentError) || !\App\Models\ContentCatalog::isAvailable()): ?>
+                <div style="margin: 0 0 16px 0; padding: 11px 18px; border-radius: 14px; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-size: 0.84rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <span>Content catalog is temporarily offline &mdash; displaying cached catalog data and your saved student records.</span>
+                    <span style="font-size: 0.78rem; color: #c2410c;">Degraded Read Mode</span>
+                </div>
+            <?php endif; ?>
+
             <!-- Page Body -->
             <div class="canvas-content">
                 <?php if ($pStatus === 'maintenance'): ?>
@@ -672,6 +679,30 @@
                     </div>
                 <?php else: ?>
                     <?= $content ?>
+                    <?php if (isset($pagination) && is_array($pagination) && ($pagination['total_pages'] ?? 1) > 1): ?>
+                        <?php
+                            $pgPage  = (int)$pagination['page'];
+                            $pgTotal = (int)$pagination['total_pages'];
+                            $pgStart = max(1, $pgPage - 2);
+                            $pgEnd   = min($pgTotal, $pgPage + 2);
+                        ?>
+                        <nav aria-label="Pagination" style="margin: 22px 0 6px 0; padding: 12px 18px; background: #ffffff; border: 1px solid #e6ece6; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                            <span style="font-size: 0.82rem; color: #627467; font-weight: 600;">
+                                Showing <?= (int)$pagination['from'] ?>&ndash;<?= (int)$pagination['to'] ?> of <?= (int)$pagination['total'] ?>
+                            </span>
+                            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                <?php if (!empty($pagination['has_prev'])): ?>
+                                    <a href="<?= htmlspecialchars(\App\Core\Paginator::pageUrl($pgPage - 1)) ?>" style="padding: 6px 12px; border-radius: 9999px; border: 1px solid #dbe5db; background: #ffffff; color: #183324; font-size: 0.8rem; font-weight: 600; text-decoration: none;">&larr; Prev</a>
+                                <?php endif; ?>
+                                <?php for ($p = $pgStart; $p <= $pgEnd; $p++): ?>
+                                    <a href="<?= htmlspecialchars(\App\Core\Paginator::pageUrl($p)) ?>" style="padding: 6px 11px; border-radius: 9999px; border: 1px solid <?= $p === $pgPage ? '#2d6a4f' : '#dbe5db' ?>; background: <?= $p === $pgPage ? '#2d6a4f' : '#ffffff' ?>; color: <?= $p === $pgPage ? '#ffffff' : '#183324' ?>; font-size: 0.8rem; font-weight: 700; text-decoration: none;"><?= $p ?></a>
+                                <?php endfor; ?>
+                                <?php if (!empty($pagination['has_next'])): ?>
+                                    <a href="<?= htmlspecialchars(\App\Core\Paginator::pageUrl($pgPage + 1)) ?>" style="padding: 6px 12px; border-radius: 9999px; border: 1px solid #dbe5db; background: #ffffff; color: #183324; font-size: 0.8rem; font-weight: 600; text-decoration: none;">Next &rarr;</a>
+                                <?php endif; ?>
+                            </div>
+                        </nav>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
         </main>

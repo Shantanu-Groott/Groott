@@ -77,18 +77,54 @@ class Fee
     public static function submitPendingPayment(int $feeId, float $amount, string $method, string $txnRef, ?string $notes = null): int
     {
         $db = Database::getConnection();
-        $stmt = $db->prepare("
-            INSERT INTO fee_payments (fee_id, amount, method, txn_ref, status, notes, paid_at)
-            VALUES (:fee_id, :amount, :method, :txn_ref, 'pending_verification', :notes, UTC_TIMESTAMP())
-        ");
-        $stmt->execute([
-            'fee_id'  => $feeId,
-            'amount'  => $amount,
-            'method'  => $method,
-            'txn_ref' => $txnRef,
-            'notes'   => $notes,
-        ]);
-        return (int)$db->lastInsertId();
+        $db->beginTransaction();
+        try {
+            $lockFee = $db->prepare('SELECT id, amount FROM fees WHERE id = :id LIMIT 1 FOR UPDATE');
+            $lockFee->execute(['id' => $feeId]);
+            $feeRow = $lockFee->fetch();
+            if (!$feeRow) {
+                throw new \RuntimeException('Fee invoice not found.', 404);
+            }
+
+            $sumStmt = $db->prepare("
+                SELECT
+                    COALESCE(SUM(CASE WHEN status = 'verified' THEN amount ELSE 0 END), 0) AS verified_paid,
+                    COALESCE(SUM(CASE WHEN status = 'pending_verification' THEN amount ELSE 0 END), 0) AS pending_amt
+                FROM fee_payments
+                WHERE fee_id = :fid
+                FOR UPDATE
+            ");
+            $sumStmt->execute(['fid' => $feeId]);
+            $totals = $sumStmt->fetch() ?: ['verified_paid' => 0, 'pending_amt' => 0];
+
+            $remaining = max(0.0, round((float)$feeRow['amount'] - (float)$totals['verified_paid'] - (float)$totals['pending_amt'], 2));
+            if ($remaining <= 0.0) {
+                throw new \RuntimeException('This invoice is already settled or has payments awaiting verification.', 409);
+            }
+            if ($amount > ($remaining + 0.01)) {
+                throw new \RuntimeException('Amount exceeds remaining unsubmitted balance of ₹' . number_format($remaining, 2) . '.', 422);
+            }
+
+            $stmt = $db->prepare("
+                INSERT INTO fee_payments (fee_id, amount, method, txn_ref, status, notes, paid_at)
+                VALUES (:fee_id, :amount, :method, :txn_ref, 'pending_verification', :notes, UTC_TIMESTAMP())
+            ");
+            $stmt->execute([
+                'fee_id'  => $feeId,
+                'amount'  => $amount,
+                'method'  => $method,
+                'txn_ref' => $txnRef,
+                'notes'   => $notes,
+            ]);
+            $payId = (int)$db->lastInsertId();
+            $db->commit();
+            return $payId;
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
     }
 
     public static function getTotalRevenue(): float

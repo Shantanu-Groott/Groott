@@ -14,14 +14,8 @@ class CertificateController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
 

@@ -82,14 +82,17 @@ if ($studentUser) {
     $studentDb->prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE email = :e')->execute(['e' => $studentUser]);
 }
 
-// 5. Pending-verification fee submission (transactional / cleaned up)
-$feeRow = $studentDb->query('SELECT id, student_id, status FROM fees LIMIT 1')->fetch();
-if ($feeRow) {
-    $payId = Fee::submitPendingPayment((int)$feeRow['id'], 10.00, 'UPI', 'TEST-UTR-' . time(), 'Integration test');
+// 5. Pending-verification fee submission (transactional / cleaned up on dedicated test invoice)
+$studentIdForFee = (int)$studentDb->query('SELECT id FROM students ORDER BY id ASC LIMIT 1')->fetchColumn();
+if ($studentIdForFee > 0) {
+    $studentDb->prepare("INSERT INTO fees (student_id, title, amount, due_date, status) VALUES (:sid, 'Integration Test Invoice', 500.00, CURDATE(), 'unpaid')")
+        ->execute(['sid' => $studentIdForFee]);
+    $testFeeId = (int)$studentDb->lastInsertId();
+    $payId = Fee::submitPendingPayment($testFeeId, 10.00, 'UPI', 'TEST-UTR-' . time(), 'Integration test');
     ok($payId > 0, 'Fee::submitPendingPayment() inserts pending_verification record');
-    $reloaded = Fee::findByIdForStudent((int)$feeRow['id'], (int)$feeRow['student_id']);
+    $reloaded = Fee::findByIdForStudent($testFeeId, $studentIdForFee);
     ok($reloaded !== null && (float)$reloaded['pending_amount'] >= 10.00, 'Fee::findByIdForStudent() tracks pending_amount separately from verified paid_amount');
-    $studentDb->prepare('DELETE FROM fee_payments WHERE id = :id')->execute(['id' => $payId]);
+    $studentDb->prepare('DELETE FROM fees WHERE id = :id')->execute(['id' => $testFeeId]);
 }
 
 // 6. Certificates table check

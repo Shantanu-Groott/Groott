@@ -17,14 +17,8 @@ class CourseController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
         $studentId = (int)$student['id'];
@@ -74,14 +68,8 @@ class CourseController
 
     public function module(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
         $studentId = (int)$student['id'];
@@ -291,34 +279,56 @@ class CourseController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $codeToBuy = strtoupper(trim((string)$request->input('code', $request->input('track', ''))));
+        $cmsCurricula = ContentCatalog::getCurriculaByCode();
+        $cmsItem = $cmsCurricula[$codeToBuy] ?? null;
+
         $db = Database::getConnection();
+        $db->beginTransaction();
+        try {
+            $subStmt = $db->prepare('SELECT id, code, name FROM subjects WHERE code = :code LIMIT 1 FOR UPDATE');
+            $subStmt->execute(['code' => $codeToBuy]);
+            $subject = $subStmt->fetch();
 
-        $subStmt = $db->prepare('SELECT id, code, name FROM subjects WHERE code = :code LIMIT 1');
-        $subStmt->execute(['code' => $codeToBuy]);
-        $subject = $subStmt->fetch();
+            if (!$subject) {
+                $db->rollBack();
+                $response->json(['success' => false, 'message' => 'Course not found.'], 404);
+                return;
+            }
 
-        if (!$subject) {
-            $response->json(['success' => false, 'message' => 'Course not found.'], 404);
+            $ins = $db->prepare("
+                INSERT INTO student_enrollments (student_id, subject_id, content_uid, course_title_snapshot, status, progress_pct, last_accessed_at)
+                VALUES (:sid, :subid, :cuid, :tsnap, 'enrolled', 0, UTC_TIMESTAMP())
+                ON DUPLICATE KEY UPDATE
+                    status = IF(status = 'dropped', 'enrolled', status),
+                    content_uid = COALESCE(:cuid2, content_uid),
+                    course_title_snapshot = COALESCE(:tsnap2, course_title_snapshot),
+                    last_accessed_at = UTC_TIMESTAMP()
+            ");
+            $titleSnap = mb_substr((string)($cmsItem['title'] ?? $subject['name']), 0, 180);
+            $cUid = $cmsItem['external_uid'] ?? null;
+            $ins->execute([
+                'sid'    => (int)$student['id'],
+                'subid'  => (int)$subject['id'],
+                'cuid'   => $cUid,
+                'tsnap'  => $titleSnap,
+                'cuid2'  => $cUid,
+                'tsnap2' => $titleSnap,
+            ]);
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            $response->json(['success' => false, 'message' => 'Unable to enroll cleanly right now.'], 500);
             return;
         }
-
-        $ins = $db->prepare("
-            INSERT INTO student_enrollments (student_id, subject_id, status, progress_pct)
-            VALUES (:sid, :subid, 'enrolled', 0)
-            ON DUPLICATE KEY UPDATE status = IF(status = 'dropped', 'enrolled', status)
-        ");
-        $ins->execute([
-            'sid'   => (int)$student['id'],
-            'subid' => (int)$subject['id'],
-        ]);
 
         AuditService::log($userId, 'course.enrolled', 'subject', (int)$subject['id'], ['code' => $subject['code']]);
 
@@ -344,10 +354,8 @@ class CourseController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
@@ -360,67 +368,94 @@ class CourseController
             $status = 'in_progress';
         }
 
-        $db = Database::getConnection();
-        $subStmt = $db->prepare('SELECT id FROM subjects WHERE code = :code LIMIT 1');
-        $subStmt->execute(['code' => $courseCode]);
-        $subject = $subStmt->fetch();
-
-        if (!$subject || $lessonCode === '') {
-            $response->json(['success' => false, 'message' => 'Invalid course or lesson identifier.'], 422);
-            return;
-        }
-
-        $enrCheck = $db->prepare("SELECT id FROM student_enrollments WHERE student_id = :sid AND subject_id = :subid AND status != 'dropped' LIMIT 1");
-        $enrCheck->execute(['sid' => $studentId, 'subid' => (int)$subject['id']]);
-        if (!$enrCheck->fetch()) {
-            $response->json(['success' => false, 'message' => 'Please enroll in this course before saving progress.'], 403);
-            return;
-        }
-
-        $up = $db->prepare("
-            INSERT INTO student_lesson_progress (student_id, subject_code, lesson_code, status)
-            VALUES (:sid, :cc, :lc, :st)
-            ON DUPLICATE KEY UPDATE status = VALUES(status)
-        ");
-        $up->execute([
-            'sid' => $studentId,
-            'cc'  => $courseCode,
-            'lc'  => $lessonCode,
-            'st'  => $status,
-        ]);
-
+        // Fetch Content DB catalog BEFORE opening Student DB transaction
         $cmsCurricula = ContentCatalog::getCurriculaByCode();
         $trackMods = isset($cmsCurricula[$courseCode]) ? $this->buildCmsModules($cmsCurricula[$courseCode]) : [];
-
-        $lpStmt = $db->prepare('SELECT lesson_code, status FROM student_lesson_progress WHERE student_id = :sid AND subject_code = :cc');
-        $lpStmt->execute(['sid' => $studentId, 'cc' => $courseCode]);
-        $savedMap = [];
-        foreach ($lpStmt->fetchAll() as $r) {
-            $savedMap[$r['lesson_code']] = $r['status'];
-        }
-
-        $totalLessons = 0;
-        $doneLessons = 0;
-        foreach ($trackMods as $m) {
-            foreach ($m['lessons'] as $l) {
-                $totalLessons++;
-                $st = $savedMap[$l['code']] ?? 'not_started';
-                if ($st === 'completed') {
-                    $doneLessons++;
+        $lessonContentUid = null;
+        if (isset($cmsCurricula[$courseCode]['modules'])) {
+            foreach ($cmsCurricula[$courseCode]['modules'] as $cm) {
+                foreach (($cm['lessons'] ?? []) as $cl) {
+                    if ((string)$cl['id'] === $lessonCode) {
+                        $lessonContentUid = $cl['external_uid'] ?? null;
+                        break 2;
+                    }
                 }
             }
         }
 
-        $newPct = $totalLessons > 0 ? (int)round(($doneLessons / $totalLessons) * 100) : 0;
-        $newEnrollStatus = ($totalLessons > 0 && $newPct >= 100) ? 'completed' : 'enrolled';
+        $db = Database::getConnection();
+        $db->beginTransaction();
+        try {
+            $subStmt = $db->prepare('SELECT id FROM subjects WHERE code = :code LIMIT 1');
+            $subStmt->execute(['code' => $courseCode]);
+            $subject = $subStmt->fetch();
 
-        $db->prepare('UPDATE student_enrollments SET progress_pct = :pct, status = :st WHERE student_id = :sid AND subject_id = :subid')
-           ->execute([
-               'pct'   => $newPct,
-               'st'    => $newEnrollStatus,
-               'sid'   => $studentId,
-               'subid' => (int)$subject['id'],
-           ]);
+            if (!$subject || $lessonCode === '') {
+                $db->rollBack();
+                $response->json(['success' => false, 'message' => 'Invalid course or lesson identifier.'], 422);
+                return;
+            }
+
+            $enrCheck = $db->prepare("SELECT id FROM student_enrollments WHERE student_id = :sid AND subject_id = :subid AND status != 'dropped' LIMIT 1 FOR UPDATE");
+            $enrCheck->execute(['sid' => $studentId, 'subid' => (int)$subject['id']]);
+            if (!$enrCheck->fetch()) {
+                $db->rollBack();
+                $response->json(['success' => false, 'message' => 'Please enroll in this course before saving progress.'], 403);
+                return;
+            }
+
+            $up = $db->prepare("
+                INSERT INTO student_lesson_progress (student_id, subject_code, lesson_code, content_uid, status)
+                VALUES (:sid, :cc, :lc, :cuid, :st)
+                ON DUPLICATE KEY UPDATE
+                    status = VALUES(status),
+                    content_uid = COALESCE(VALUES(content_uid), content_uid)
+            ");
+            $up->execute([
+                'sid'  => $studentId,
+                'cc'   => $courseCode,
+                'lc'   => $lessonCode,
+                'cuid' => $lessonContentUid,
+                'st'   => $status,
+            ]);
+
+            $lpStmt = $db->prepare('SELECT lesson_code, status FROM student_lesson_progress WHERE student_id = :sid AND subject_code = :cc');
+            $lpStmt->execute(['sid' => $studentId, 'cc' => $courseCode]);
+            $savedMap = [];
+            foreach ($lpStmt->fetchAll() as $r) {
+                $savedMap[$r['lesson_code']] = $r['status'];
+            }
+
+            $totalLessons = 0;
+            $doneLessons = 0;
+            foreach ($trackMods as $m) {
+                foreach ($m['lessons'] as $l) {
+                    $totalLessons++;
+                    $st = $savedMap[$l['code']] ?? 'not_started';
+                    if ($st === 'completed') {
+                        $doneLessons++;
+                    }
+                }
+            }
+
+            $newPct = $totalLessons > 0 ? (int)round(($doneLessons / $totalLessons) * 100) : 0;
+            $newEnrollStatus = ($totalLessons > 0 && $newPct >= 100) ? 'completed' : 'enrolled';
+
+            $db->prepare('UPDATE student_enrollments SET progress_pct = :pct, status = :st, last_accessed_at = UTC_TIMESTAMP() WHERE student_id = :sid AND subject_id = :subid')
+               ->execute([
+                   'pct'   => $newPct,
+                   'st'    => $newEnrollStatus,
+                   'sid'   => $studentId,
+                   'subid' => (int)$subject['id'],
+               ]);
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            $response->json(['success' => false, 'message' => 'Failed to persist lesson progress.'], 500);
+            return;
+        }
 
         $response->json([
             'success'         => true,

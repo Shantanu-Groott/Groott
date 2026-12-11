@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace App\Controllers\Student;
 
 use App\Core\Csrf;
+use App\Core\Database;
+use App\Core\Paginator;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
@@ -11,19 +13,14 @@ use App\Core\View;
 use App\Models\OnlineExam;
 use App\Models\Student;
 use App\Services\AuditService;
+use App\Services\Logger;
 
 class OnlineExamController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
 
@@ -52,6 +49,7 @@ class OnlineExamController
         }
 
         $avgScorePct = $completedCount > 0 ? round($scorePctSum / $completedCount, 1) : null;
+        $pagination = Paginator::paginate($exams, max(1, (int)$request->input('page', 1)), 12);
 
         View::render('student.online_exams', [
             'title'             => 'Online Exam - Kalavanta Edutech',
@@ -60,37 +58,41 @@ class OnlineExamController
             'headerIcon'        => '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>',
             'searchPlaceholder' => 'Search online exams...',
             'student'           => $student,
-            'exams'             => $exams,
+            'exams'             => $pagination['items'],
+            'pagination'        => $pagination,
             'totalExams'        => count($exams),
             'availableCount'    => $availableCount,
             'upcomingCount'     => $upcomingCount,
             'completedCount'    => $completedCount,
             'avgScorePct'       => $avgScorePct,
+            'contentAvailable'  => Database::getContentConnection() !== null,
         ], 'student');
     }
 
     public function view(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
         $studentId = (int)$student['id'];
 
         $examId = (int)$request->input('id', 0);
-        $exam = $examId > 0 ? OnlineExam::findById($examId) : null;
-        if (!$exam) {
+        if ($examId <= 0) {
             $response->redirect('/student/online-exams');
             return;
         }
 
         $attempts = OnlineExam::getAttemptsForStudent($examId, $studentId);
+        $exam = OnlineExam::findById($examId, !empty($attempts));
+        if (!$exam && !empty($attempts)) {
+            $exam = OnlineExam::buildExamFallbackFromAttempt($attempts[0]);
+        }
+        if (!$exam) {
+            $response->redirect('/student/online-exams');
+            return;
+        }
+
         $activeAttempt = null;
         $completedAttempt = null;
 
@@ -118,10 +120,11 @@ class OnlineExamController
         $endsTs = !empty($exam['ends_at']) ? strtotime((string)$exam['ends_at']) : false;
         $now = time();
 
-        $isUpcoming = ($startsTs !== false && $startsTs > $now);
-        $isClosed = ($endsTs !== false && $endsTs < $now);
+        $isArchivedSnapshot = !empty($exam['_from_snapshot']) || ($exam['status'] ?? '') === 'archived';
+        $isUpcoming = (!$isArchivedSnapshot && $startsTs !== false && $startsTs > $now);
+        $isClosed = ($isArchivedSnapshot || ($endsTs !== false && $endsTs < $now));
         $attemptsUsed = count($attempts);
-        $maxAttempts = max(1, (int)$exam['max_attempts']);
+        $maxAttempts = max(1, (int)($exam['max_attempts'] ?? 1));
 
         $phase = 'details';
         $questions = [];
@@ -130,14 +133,14 @@ class OnlineExamController
 
         if ($activeAttempt !== null) {
             $phase = 'runner';
-            $questions = OnlineExam::getQuestions($examId, false);
+            $questions = OnlineExam::getQuestionsForAttempt($activeAttempt, false);
             $expTs = strtotime((string)$activeAttempt['expires_at'] . ' UTC');
             $remainingSeconds = max(1, ($expTs !== false ? $expTs : ($now + ((int)$exam['duration_minutes'] * 60))) - $now);
             $decodedAns = json_decode((string)($activeAttempt['answers_json'] ?? '{}'), true);
             $savedAnswers = is_array($decodedAns) ? $decodedAns : [];
-        } elseif ($completedAttempt !== null && ($attemptsUsed >= $maxAttempts || $request->input('mode') === 'result')) {
+        } elseif ($completedAttempt !== null && ($attemptsUsed >= $maxAttempts || $isClosed || $request->input('mode') === 'result')) {
             $phase = 'result';
-            $questions = OnlineExam::getQuestions($examId, true);
+            $questions = OnlineExam::getQuestionsForAttempt($completedAttempt, true);
             $decodedAns = json_decode((string)($completedAttempt['answers_json'] ?? '{}'), true);
             $savedAnswers = is_array($decodedAns) ? $decodedAns : [];
         } else {
@@ -169,13 +172,12 @@ class OnlineExamController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $examId = (int)$request->input('exam_id', 0);
         $acceptedRules = (string)$request->input('accepted_rules', '0');
@@ -186,7 +188,7 @@ class OnlineExamController
 
         $exam = $examId > 0 ? OnlineExam::findById($examId) : null;
         if (!$exam) {
-            $response->json(['success' => false, 'message' => 'Online exam not found.'], 404);
+            $response->json(['success' => false, 'message' => 'Online exam not found or unavailable.'], 404);
             return;
         }
 
@@ -202,30 +204,17 @@ class OnlineExamController
             return;
         }
 
-        $attempts = OnlineExam::getAttemptsForStudent($examId, $studentId);
-        foreach ($attempts as $att) {
-            if ($att['status'] === 'in_progress') {
-                $expTs = strtotime((string)$att['expires_at'] . ' UTC');
-                if ($expTs !== false && $now < $expTs) {
-                    $response->json(['success' => true, 'attempt_id' => (int)$att['id']]);
-                    return;
-                }
-            }
-        }
-
-        $maxAttempts = max(1, (int)$exam['max_attempts']);
-        if (count($attempts) >= $maxAttempts) {
-            $response->json(['success' => false, 'message' => 'You have already completed your maximum allowed attempt(s) for this exam.'], 409);
+        try {
+            $attempt = OnlineExam::startAttempt($exam, $studentId);
+        } catch (\RuntimeException $e) {
+            $response->json(['success' => false, 'message' => $e->getMessage()], 409);
+            return;
+        } catch (\Throwable $e) {
+            Logger::error('online_exam.start_failed', ['student_id' => $studentId, 'exam_id' => $examId, 'error' => $e->getMessage()]);
+            $response->json(['success' => false, 'message' => 'Unable to launch exam session cleanly.'], 500);
             return;
         }
 
-        $questions = OnlineExam::getQuestions($examId, false);
-        if (empty($questions)) {
-            $response->json(['success' => false, 'message' => 'This exam has no published questions yet.'], 422);
-            return;
-        }
-
-        $attempt = OnlineExam::startAttempt($exam, $studentId);
         AuditService::log($userId, 'online_exam.started', 'online_exam_attempt', (int)$attempt['id'], ['exam_id' => $examId]);
 
         $response->json([
@@ -242,10 +231,8 @@ class OnlineExamController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
@@ -266,10 +253,9 @@ class OnlineExamController
 
         $expTs = strtotime((string)$attempt['expires_at'] . ' UTC');
         if ($expTs !== false && time() >= $expTs) {
-            $exam = OnlineExam::findById((int)$attempt['exam_id']);
-            if ($exam) {
-                OnlineExam::finalizeAttempt($exam, $attempt, $answers, 'timed_out', $tabSwitches);
-            }
+            $exam = OnlineExam::findById((int)$attempt['exam_id'], true)
+                ?? OnlineExam::buildExamFallbackFromAttempt($attempt);
+            OnlineExam::finalizeAttempt($exam, $attempt, $answers, 'timed_out', $tabSwitches);
             $response->json(['success' => false, 'timed_out' => true, 'message' => 'Exam time expired and was auto-submitted.']);
             return;
         }
@@ -285,13 +271,12 @@ class OnlineExamController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response, true);
         if (!$student) {
-            $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
             return;
         }
         $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $attemptId = (int)$request->input('attempt_id', 0);
         $attempt = $attemptId > 0 ? OnlineExam::findAttemptForStudent($attemptId, $studentId) : null;
@@ -300,11 +285,8 @@ class OnlineExamController
             return;
         }
 
-        $exam = OnlineExam::findById((int)$attempt['exam_id']);
-        if (!$exam) {
-            $response->json(['success' => false, 'message' => 'Exam not found.'], 404);
-            return;
-        }
+        $exam = OnlineExam::findById((int)$attempt['exam_id'], true)
+            ?? OnlineExam::buildExamFallbackFromAttempt($attempt);
 
         if ($attempt['status'] !== 'in_progress') {
             $response->json([

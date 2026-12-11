@@ -9,13 +9,21 @@ class AuditService
 {
     public static function log(?int $userId, string $action, ?string $entity = null, ?int $entityId = null, ?array $meta = null): void
     {
-        $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        $ip = $_SERVER['REMOTE_ADDR'] ?? (PHP_SAPI === 'cli' ? 'cli' : '127.0.0.1');
+        Logger::security($action, [
+            'actor_user_id' => $userId,
+            'entity'        => $entity,
+            'entity_id'     => $entityId,
+            'ip'            => $ip,
+            'meta'          => $meta,
+        ]);
+
         try {
             $db = Database::getConnection();
             
             $stmt = $db->prepare("
                 INSERT INTO audit_logs (user_id, action, entity, entity_id, meta, ip_address, created_at)
-                VALUES (:user_id, :action, :entity, :entity_id, :meta, :ip_address, NOW())
+                VALUES (:user_id, :action, :entity, :entity_id, :meta, :ip_address, UTC_TIMESTAMP())
             ");
             $stmt->execute([
                 'user_id' => $userId,

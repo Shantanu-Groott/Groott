@@ -88,6 +88,7 @@ final class AuthService
 
         self::record($pdo, $id, $ip, true);
         Session::login((int)$user['id'], (bool)$user['must_change_password']);
+        Session::set('user_role', 'student');
         Session::set('user_name', $user['full_name']);
         Session::set('user_email', $user['email']);
         Session::set('user_username', $user['username']);

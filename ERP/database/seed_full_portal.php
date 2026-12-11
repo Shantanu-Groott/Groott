@@ -20,6 +20,7 @@ require_once $rootPath . '/app/Core/Db.php';
 require_once $rootPath . '/app/Core/Database.php';
 require_once $rootPath . '/app/Models/ContentCatalog.php';
 require_once $rootPath . '/app/Models/OnlineExam.php';
+require_once $rootPath . '/database/MigrationHelper.php';
 
 try {
     $db = \App\Core\Database::getConnection();
@@ -568,11 +569,42 @@ try {
         // Ignore if already clean
     }
 
-    \App\Models\OnlineExam::ensureReady();
     if (!$cdb) {
         echo "[WARN] Content DB unavailable; skipped content.online_exams seed.\n";
     } else {
     $extraOnlineExams = [
+        [
+            'course_code'   => 'CYB-401',
+            'curriculum_id' => 'course-cyber-sec',
+            'code'       => 'EX-CYB401-MID',
+            'title'      => 'Network Security & Defense Fundamentals Exam',
+            'descr'      => 'Timed online evaluation covering OSI/TCP-IP layers, firewall rule design, intrusion detection, and network protocol hardening.',
+            'dur'        => 45,
+            'tmarks'     => 50.00,
+            'pmarks'     => 20.00,
+            'neg'        => 0.00,
+            'starts'     => date('Y-m-d H:i:s', strtotime('-7 days')),
+            'ends'       => date('Y-m-d H:i:s', strtotime('+45 days')),
+            'rules'      => [
+                'Total duration is 45 minutes covering 10 multiple-choice questions (5 marks each, 50 marks total).',
+                'Minimum 20 marks (40%) is required to pass this online assessment.',
+                'No negative marking applies; unanswered questions carry 0 marks.',
+                'Your timer begins immediately after clicking Start Exam and auto-submits upon expiry.',
+                'Avoid switching browser tabs or opening external tools during the live test.',
+            ],
+            'questions' => [
+                ['text' => 'Which OSI model layer is primarily responsible for logical IP addressing and packet routing across networks?', 'opts' => [['key' => 'A', 'text' => 'Data Link Layer (Layer 2)'], ['key' => 'B', 'text' => 'Network Layer (Layer 3)'], ['key' => 'C', 'text' => 'Transport Layer (Layer 4)'], ['key' => 'D', 'text' => 'Session Layer (Layer 5)']], 'ans' => 'B', 'exp' => 'Layer 3 (Network Layer) handles logical IP addressing and routing decisions between networks.'],
+                ['text' => 'What is the exact sequence of TCP control flags during a standard TCP three-way handshake?', 'opts' => [['key' => 'A', 'text' => 'SYN → ACK → FIN'], ['key' => 'B', 'text' => 'SYN → SYN-ACK → ACK'], ['key' => 'C', 'text' => 'ACK → SYN → SYN-ACK'], ['key' => 'D', 'text' => 'SYN-ACK → SYN → ACK']], 'ans' => 'B', 'exp' => 'The client sends SYN, the server responds with SYN-ACK, and the client completes the handshake with ACK.'],
+                ['text' => 'Unlike an Intrusion Detection System (IDS), what key capability does an inline Intrusion Prevention System (IPS) perform?', 'opts' => [['key' => 'A', 'text' => 'Only logs alerts passively for SOC analysts'], ['key' => 'B', 'text' => 'Actively drops or blocks malicious traffic in real time'], ['key' => 'C', 'text' => 'Replaces DNS resolution across VLANs'], ['key' => 'D', 'text' => 'Encrypts physical Ethernet frames at Layer 1']], 'ans' => 'B', 'exp' => 'An IPS sits inline and actively blocks/drops malicious packets matching signatures or anomaly policies.'],
+                ['text' => 'Which port number does SSH (Secure Shell) listen on by default?', 'opts' => [['key' => 'A', 'text' => 'Port 21'], ['key' => 'B', 'text' => 'Port 22'], ['key' => 'C', 'text' => 'Port 23'], ['key' => 'D', 'text' => 'Port 443']], 'ans' => 'B', 'exp' => 'SSH uses TCP Port 22 by default.'],
+                ['text' => 'In a stateful packet-filtering firewall, what distinguishes it from a stateless firewall?', 'opts' => [['key' => 'A', 'text' => 'It inspects only MAC addresses'], ['key' => 'B', 'text' => 'It tracks active connection state tables across sessions'], ['key' => 'C', 'text' => 'It disables NAT translation on egress interfaces'], ['key' => 'D', 'text' => 'It operates solely offline on captured PCAP files']], 'ans' => 'B', 'exp' => 'Stateful firewalls maintain connection state tables to validate packets belonging to active sessions.'],
+                ['text' => 'Which attack involves sending falsified ARP replies over a local LAN to associate the attacker’s MAC address with the gateway IP?', 'opts' => [['key' => 'A', 'text' => 'BGP Hijacking'], ['key' => 'B', 'text' => 'ARP Spoofing / Cache Poisoning'], ['key' => 'C', 'text' => 'DNS Zone Transfer'], ['key' => 'D', 'text' => 'SYN Flood']], 'ans' => 'B', 'exp' => 'ARP spoofing poisons LAN hosts’ ARP tables to intercept local traffic via MitM.'],
+                ['text' => 'What subnet mask corresponds to the CIDR notation /26?', 'opts' => [['key' => 'A', 'text' => '255.255.255.128'], ['key' => 'B', 'text' => '255.255.255.192'], ['key' => 'C', 'text' => '255.255.255.224'], ['key' => 'D', 'text' => '255.255.255.240']], 'ans' => 'B', 'exp' => '/26 sets 2 host-borrowed bits in the final octet: 128 + 64 = 192.'],
+                ['text' => 'Which Linux command displays active listening sockets and their associated process IDs in modern distributions?', 'opts' => [['key' => 'A', 'text' => 'ss -tulnp'], ['key' => 'B', 'text' => 'df -h'], ['key' => 'C', 'text' => 'chmod 600'], ['key' => 'D', 'text' => 'tar -xzf']], 'ans' => 'A', 'exp' => '`ss -tulnp` inspects listening sockets along with owning PIDs.'],
+                ['text' => 'Why should a firewall follow the "Default Deny" principle on inbound rules?', 'opts' => [['key' => 'A', 'text' => 'To speed up routing table convergence'], ['key' => 'B', 'text' => 'To block all traffic unless explicitly permitted by policy'], ['key' => 'C', 'text' => 'To allow ICMP echo floods on every interface'], ['key' => 'D', 'text' => 'To bypass TLS certificate verification']], 'ans' => 'B', 'exp' => 'Default Deny minimizes exposed attack surface to only whitelisted services.'],
+                ['text' => 'Which Wireshark display filter isolates only HTTP POST requests in a packet capture?', 'opts' => [['key' => 'A', 'text' => 'tcp.port == 22'], ['key' => 'B', 'text' => 'http.request.method == "POST"'], ['key' => 'C', 'text' => 'dns.qry.type == 1'], ['key' => 'D', 'text' => 'arp.opcode == 2']], 'ans' => 'B', 'exp' => '`http.request.method == "POST"` matches HTTP POST frames cleanly.'],
+            ],
+        ],
         [
             'course_code'   => 'DSC-402',
             'curriculum_id' => 'course-data-science',
@@ -650,8 +682,8 @@ try {
     ];
 
     $insOE = $cdb->prepare("
-        INSERT IGNORE INTO online_exams (curriculum_id, course_code, code, title, description, duration_minutes, total_marks, passing_marks, negative_marking, max_attempts, rules_json, starts_at, ends_at, status)
-        VALUES (:cid, :ccode, :code, :title, :descr, :dur, :tmarks, :pmarks, :neg, 1, :rules, :starts, :ends, 'published')
+        INSERT IGNORE INTO online_exams (external_uid, curriculum_id, course_code, code, title, description, duration_minutes, total_marks, passing_marks, negative_marking, max_attempts, rules_json, starts_at, ends_at, status)
+        VALUES (:uid, :cid, :ccode, :code, :title, :descr, :dur, :tmarks, :pmarks, :neg, 1, :rules, :starts, :ends, 'published')
     ");
     $insOQ = $cdb->prepare("
         INSERT INTO online_exam_questions (exam_id, question_order, question_text, options_json, correct_option, marks, explanation)
@@ -659,6 +691,7 @@ try {
     ");
     foreach ($extraOnlineExams as $ox) {
         $insOE->execute([
+            'uid'    => \Database\MigrationHelper::uuidV4(),
             'cid'    => $ox['curriculum_id'],
             'ccode'  => $ox['course_code'],
             'code'   => $ox['code'],

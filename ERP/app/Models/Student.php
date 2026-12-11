@@ -7,6 +7,47 @@ use PDO;
 
 class Student
 {
+    private static ?array $currentStudent = null;
+
+    public static function setCurrent(?array $student): void
+    {
+        self::$currentStudent = $student;
+    }
+
+    public static function getCurrent(): ?array
+    {
+        return self::$currentStudent;
+    }
+
+    /**
+     * Centralized active-student accessor shared across Student controllers.
+     * Reuses middleware-resolved profile when available and renders standardized 403 otherwise.
+     */
+    public static function requireCurrent(\App\Core\Response $response, bool $asJson = false): ?array
+    {
+        if (self::$currentStudent !== null) {
+            return self::$currentStudent;
+        }
+
+        $userId = (int)\App\Core\Session::get('user_id', 0);
+        $student = $userId > 0 ? self::findByUserId($userId) : null;
+        if (!$student) {
+            if ($asJson) {
+                $response->json(['success' => false, 'message' => 'Student profile not found.'], 403);
+            } else {
+                $response->setStatusCode(403);
+                \App\Core\View::render('errors.403', [
+                    'title'   => 'Profile Not Provisioned',
+                    'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
+                ]);
+            }
+            return null;
+        }
+
+        self::$currentStudent = $student;
+        return $student;
+    }
+
     public static function all(): array
     {
         $db = Database::getConnection();

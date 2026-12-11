@@ -22,16 +22,11 @@ class ProfileController
      */
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
         $user = User::findById((int)$student['user_id']);
 
         $studentDbId = (int)($student['id'] ?? 1);
@@ -195,8 +190,11 @@ class ProfileController
             return;
         }
 
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
+        if (!$student) {
+            return;
+        }
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $fullName = trim((string)$request->input('full_name', ''));
         $email = trim((string)$request->input('email', ''));

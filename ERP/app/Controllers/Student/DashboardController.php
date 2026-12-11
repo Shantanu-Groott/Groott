@@ -19,14 +19,8 @@ class DashboardController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
 
@@ -220,6 +214,7 @@ class DashboardController
             'nextLiveClass'         => $nextLiveClass,
             'notices'               => $notices,
             'recentActivity'        => $recentActivity,
+            'contentAvailable'      => ContentCatalog::isAvailable(),
         ], 'student');
     }
 
@@ -229,19 +224,20 @@ class DashboardController
 
         try {
             $stSub = $db->prepare(
-                'SELECT assignment_id, status, score, grade, feedback, updated_at
+                'SELECT assignment_id, assignment_title_snapshot, status, score, grade, feedback, updated_at
                  FROM assessment_submissions
                  WHERE student_id = :sid
                  ORDER BY updated_at DESC LIMIT 5'
             );
-            $stSub->execute(['sid' => (string)$studentId]);
+            $stSub->execute(['sid' => $studentId]);
             foreach ($stSub->fetchAll() as $r) {
                 $isGraded = ($r['status'] ?? '') === 'graded';
+                $label = (string)($r['assignment_title_snapshot'] ?: $r['assignment_id']);
                 $events[] = [
                     'type'  => $isGraded ? 'Faculty Evaluation' : 'Assignment Submitted',
                     'title' => $isGraded
-                        ? 'Assignment graded' . ($r['score'] !== null ? " ({$r['score']} pts)" : '')
-                        : 'Submitted coursework (' . $r['assignment_id'] . ')',
+                        ? $label . ' graded' . ($r['score'] !== null ? " ({$r['score']} pts)" : '')
+                        : 'Submitted ' . $label,
                     'meta'  => (string)($r['feedback'] ?: ($r['grade'] ? 'Grade: ' . $r['grade'] : 'Pending review')),
                     'ts'    => strtotime((string)$r['updated_at']) ?: time(),
                     'badge' => $isGraded ? '#e8f5e9|#1e4620' : '#e0f2fe|#0369a1',
@@ -310,7 +306,7 @@ class DashboardController
 
         try {
             $stOe = $db->prepare(
-                "SELECT exam_id, score, total_marks, COALESCE(submitted_at, started_at) AS dt
+                "SELECT exam_id, exam_title_snapshot, course_code_snapshot, score, total_marks, COALESCE(submitted_at, started_at) AS dt
                  FROM online_exam_attempts
                  WHERE student_id = :sid AND status IN ('submitted', 'timed_out')
                  ORDER BY dt DESC LIMIT 3"
@@ -321,8 +317,8 @@ class DashboardController
                 $examMap = OnlineExam::getMapByIds(array_column($oeRows, 'exam_id'));
                 foreach ($oeRows as $r) {
                     $meta = $examMap[(int)$r['exam_id']] ?? [];
-                    $exTitle = (string)($meta['title'] ?? ('Online Exam #' . $r['exam_id']));
-                    $exCode = (string)($meta['course_code'] ?? '');
+                    $exTitle = (string)($meta['title'] ?? $r['exam_title_snapshot'] ?? ('Online Exam #' . $r['exam_id']));
+                    $exCode = (string)($meta['course_code'] ?? $r['course_code_snapshot'] ?? '');
                     $events[] = [
                         'type'  => 'Online Exam',
                         'title' => $exTitle . ($exCode !== '' ? " · {$exCode}" : ''),

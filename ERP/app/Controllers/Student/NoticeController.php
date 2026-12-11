@@ -2,6 +2,7 @@
 
 namespace App\Controllers\Student;
 
+use App\Core\Paginator;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
@@ -14,14 +15,8 @@ class NoticeController
 {
     public function index(Request $request, Response $response): void
     {
-        $userId = (int)Session::get('user_id');
-        $student = Student::findByUserId($userId);
+        $student = Student::requireCurrent($response);
         if (!$student) {
-            $response->setStatusCode(403);
-            View::render('errors.403', [
-                'title'   => 'Profile Not Provisioned',
-                'message' => 'Your student academic profile is not provisioned yet. Please contact administration.',
-            ]);
             return;
         }
 
@@ -100,6 +95,8 @@ class NoticeController
             ];
         }
 
+        $pagination = Paginator::paginate($notices, max(1, (int)$request->input('page', 1)), 12);
+
         View::render('student.notices', [
             'title' => 'Notices - Kalavanta Edutech',
             'headerTitle' => 'Notices',
@@ -107,7 +104,9 @@ class NoticeController
             'headerIcon' => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
             'searchPlaceholder' => 'Search notices...',
             'student' => $student,
-            'notices' => $notices,
+            'notices' => $pagination['items'],
+            'pagination' => $pagination,
+            'contentAvailable' => ContentCatalog::isAvailable(),
         ], 'student');
     }
 }

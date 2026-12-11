@@ -49,6 +49,12 @@ require ROOT_PATH . '/routes/web.php';
 try {
     $router->dispatch();
 } catch (\Throwable $e) {
+    \App\Services\Logger::error('http.unhandled_exception', [
+        'exception' => get_class($e),
+        'message'   => $e->getMessage(),
+        'file'      => $e->getFile(),
+        'line'      => $e->getLine(),
+    ]);
     if (filter_var(getenv('APP_DEBUG'), FILTER_VALIDATE_BOOLEAN)) {
         http_response_code(500);
         echo "<h1>Application Error</h1>";
