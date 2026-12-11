@@ -33,8 +33,8 @@
 </head>
 <body>
     <div class="error-box">
-        <div class="error-code">500</div>
-        <h2 style="margin: 15px 0 10px;">Internal Server Error</h2>
+        <div class="error-code"><?= (int)($code ?? 500) ?></div>
+        <h2 style="margin: 15px 0 10px;"><?= htmlspecialchars($title ?? 'Internal Server Error') ?></h2>
         <p style="color: #64748b; margin-bottom: 24px;"><?= htmlspecialchars($message ?? 'An unexpected condition was encountered. Please try again later.') ?></p>
         <a href="/login" class="btn btn-primary">Return to Portal</a>
     </div>

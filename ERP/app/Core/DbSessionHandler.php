@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Core;
 
+use App\Services\Logger;
 use SessionHandlerInterface;
 
 final class DbSessionHandler implements SessionHandlerInterface
@@ -32,6 +33,7 @@ final class DbSessionHandler implements SessionHandlerInterface
             $row = $stmt->fetch();
             return $row ? (string)$row['data'] : '';
         } catch (\Throwable $e) {
+            Logger::error('session.read_failed', ['error' => $e->getMessage()]);
             error_log('Student session read failed: ' . $e->getMessage());
             return '';
         }
@@ -64,6 +66,7 @@ final class DbSessionHandler implements SessionHandlerInterface
             ]);
             return true;
         } catch (\Throwable $e) {
+            Logger::error('session.write_failed', ['error' => $e->getMessage()]);
             error_log('Student session write failed: ' . $e->getMessage());
             return false;
         }

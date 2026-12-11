@@ -102,6 +102,28 @@ final class Db
             $pdo->exec("SET time_zone = '+00:00'");
             return $pdo;
         } catch (PDOException $e) {
+            $ssl = $config['ssl'] ?? [];
+            $isAutoSsl = !empty($ssl['enabled']) && empty($ssl['strict']);
+            $msg = strtolower($e->getMessage());
+            $isSslFailure = str_contains($msg, 'ssl') || str_contains($msg, '2026') || str_contains($msg, 'certificate');
+
+            // If TLS was auto-enabled (not explicitly required via EDULMS_DB_SSL=true) and the server does not support TLS, retry plain
+            if ($isAutoSsl && $isSslFailure) {
+                try {
+                    $fallbackOptions = !empty($options) ? $options : [
+                        PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                        PDO::ATTR_EMULATE_PREPARES   => false,
+                    ];
+                    $pdo = new PDO($dsn, $username, (string)($config['password'] ?? ''), $fallbackOptions);
+                    $pdo->exec("SET time_zone = '+00:00'");
+                    error_log('EduLMS DB TLS auto-fallback used for host [' . $host . ']: ' . $e->getMessage());
+                    return $pdo;
+                } catch (PDOException $e2) {
+                    $e = $e2;
+                }
+            }
+
             error_log('EduLMS student DB connection error [' . $database . ']: ' . $e->getMessage());
             throw new \RuntimeException('Database connection failed. Please verify server configuration.');
         }
@@ -128,14 +150,6 @@ final class Db
         }
 
         $ca = !empty($ssl['ca']) ? (string)$ssl['ca'] : null;
-        if ($ca === null) {
-            foreach (['/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem'] as $sysCa) {
-                if (@is_file($sysCa)) {
-                    $ca = $sysCa;
-                    break;
-                }
-            }
-        }
         if ($ca !== null && defined('PDO::MYSQL_ATTR_SSL_CA')) {
             $resolved[PDO::MYSQL_ATTR_SSL_CA] = $ca;
         }

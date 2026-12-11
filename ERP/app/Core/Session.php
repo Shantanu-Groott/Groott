@@ -17,7 +17,9 @@ final class Session
 
         $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
             || ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443)
-            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https')
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '')) === 'on')
+            || str_contains((string)($_SERVER['HTTP_CF_VISITOR'] ?? ''), '"https"');
         $secure = $isHttps && (getenv('APP_ENV') !== 'local');
 
         if (PHP_SAPI !== 'cli' && !headers_sent()) {

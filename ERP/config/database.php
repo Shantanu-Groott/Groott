@@ -53,13 +53,24 @@ $localSslEnabled = filter_var($envVal('DB_LOCAL_SSL') ?: 'false', FILTER_VALIDAT
 $remoteStudentHost = $envVal('EDULMS_STUDENT_DB_HOST') ?: '';
 $remoteContentHost = $envVal('EDULMS_CONTENT_DB_HOST') ?: '';
 $remoteSslOverride = $envVal('EDULMS_DB_SSL');
+$remoteSslStrict   = $remoteSslOverride !== null && filter_var($remoteSslOverride, FILTER_VALIDATE_BOOLEAN);
 $remoteStudentSslEnabled = $remoteSslOverride !== null
     ? filter_var($remoteSslOverride, FILTER_VALIDATE_BOOLEAN)
     : !$isLoopbackHost($remoteStudentHost);
 $remoteContentSslEnabled = $remoteSslOverride !== null
     ? filter_var($remoteSslOverride, FILTER_VALIDATE_BOOLEAN)
     : !$isLoopbackHost($remoteContentHost);
-$remoteSslVerify = filter_var($envVal('EDULMS_DB_SSL_VERIFY') ?? 'true', FILTER_VALIDATE_BOOLEAN);
+
+$remoteCaStudent = $envVal('EDULMS_STUDENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null);
+$remoteCaContent = $envVal('EDULMS_CONTENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null);
+$remoteCapath    = $envVal('EDULMS_DB_SSL_CAPATH') ?: null;
+$remoteVerifyEnv = $envVal('EDULMS_DB_SSL_VERIFY');
+$remoteVerifyStudent = $remoteVerifyEnv !== null
+    ? filter_var($remoteVerifyEnv, FILTER_VALIDATE_BOOLEAN)
+    : ($remoteCaStudent !== null || $remoteCapath !== null);
+$remoteVerifyContent = $remoteVerifyEnv !== null
+    ? filter_var($remoteVerifyEnv, FILTER_VALIDATE_BOOLEAN)
+    : ($remoteCaContent !== null || $remoteCapath !== null);
 
 $localConnections = [
     'student' => [
@@ -102,9 +113,10 @@ $remoteConnections = [
         'collation' => 'utf8mb4_unicode_ci',
         'ssl'       => [
             'enabled'            => $remoteStudentSslEnabled,
-            'verify_server_cert' => $remoteSslVerify,
-            'ca'                 => $envVal('EDULMS_STUDENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null),
-            'capath'             => $envVal('EDULMS_DB_SSL_CAPATH') ?: null,
+            'strict'             => $remoteSslStrict,
+            'verify_server_cert' => $remoteVerifyStudent,
+            'ca'                 => $remoteCaStudent,
+            'capath'             => $remoteCapath,
             'cert'               => $envVal('EDULMS_DB_SSL_CERT') ?: null,
             'key'                => $envVal('EDULMS_DB_SSL_KEY') ?: null,
             'cipher'             => $envVal('EDULMS_DB_SSL_CIPHER') ?: 'DEFAULT',
@@ -121,9 +133,10 @@ $remoteConnections = [
         'collation' => 'utf8mb4_unicode_ci',
         'ssl'       => [
             'enabled'            => $remoteContentSslEnabled,
-            'verify_server_cert' => $remoteSslVerify,
-            'ca'                 => $envVal('EDULMS_CONTENT_DB_SSL_CA') ?: ($envVal('EDULMS_DB_SSL_CA') ?: null),
-            'capath'             => $envVal('EDULMS_DB_SSL_CAPATH') ?: null,
+            'strict'             => $remoteSslStrict,
+            'verify_server_cert' => $remoteVerifyContent,
+            'ca'                 => $remoteCaContent,
+            'capath'             => $remoteCapath,
             'cert'               => $envVal('EDULMS_DB_SSL_CERT') ?: null,
             'key'                => $envVal('EDULMS_DB_SSL_KEY') ?: null,
             'cipher'             => $envVal('EDULMS_DB_SSL_CIPHER') ?: 'DEFAULT',
