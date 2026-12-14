@@ -7,6 +7,7 @@ use App\Core\Database;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Core\Validator;
 use App\Core\View;
 use App\Models\Attendance;
 use App\Models\ContentCatalog;
@@ -45,16 +46,18 @@ class DashboardController
         $enrolledRows = $enrollStmt->fetchAll();
 
         $cmsCurricula = ContentCatalog::getCurriculaByCode();
-        $lessonStmt = $db->prepare('SELECT subject_code, lesson_code, status, updated_at FROM student_lesson_progress WHERE student_id = :sid');
+        $lessonStmt = $db->prepare('SELECT subject_code, lesson_code, status, time_spent_seconds, updated_at FROM student_lesson_progress WHERE student_id = :sid');
         $lessonStmt->execute(['sid' => $studentId]);
         $doneByCourse = [];
         $lessonStatusMap = [];
         $lastUpdatedByCourse = [];
         $completedLessonsTotal = 0;
+        $totalStudySeconds = 0;
         foreach ($lessonStmt->fetchAll() as $lp) {
             $cc = strtoupper((string)$lp['subject_code']);
             $lc = (string)$lp['lesson_code'];
             $lessonStatusMap[$cc][$lc] = (string)$lp['status'];
+            $totalStudySeconds += max(0, (int)($lp['time_spent_seconds'] ?? 0));
             if ($lp['status'] === 'completed') {
                 $doneByCourse[$cc] = ($doneByCourse[$cc] ?? 0) + 1;
                 $completedLessonsTotal++;
@@ -64,14 +67,8 @@ class DashboardController
             }
         }
 
-        $imgCycle = [
-            '/assets/img/course-network.png',
-            '/assets/img/course-hacking.png',
-            '/assets/img/course-crypto.png',
-            '/assets/img/course-incident.png',
-        ];
         $enrolledCourses = [];
-        foreach ($enrolledRows as $idx => $row) {
+        foreach ($enrolledRows as $row) {
             $code = strtoupper((string)$row['code']);
             $cms = $cmsCurricula[$code] ?? null;
             $totalLessons = 0;
@@ -89,11 +86,12 @@ class DashboardController
                         if ($upNext === null && $st !== 'completed') {
                             $rawTitle = (string)($l['title'] ?? $m['title'] ?? 'Next Lesson');
                             $cleanTitle = preg_replace('/^Week\s+\d+\s*[·\-:]\s*Day\s+\d+\s*:\s*/i', '', $rawTitle) ?: $rawTitle;
+                            $rawDur = trim((string)($l['duration'] ?? ''));
                             $upNext = [
                                 'title'      => $cleanTitle,
                                 'module_num' => $modNum,
                                 'lesson_num' => $lIdx + 1,
-                                'duration'   => (string)($l['duration'] ?: '2 hours'),
+                                'duration'   => $rawDur !== '' ? $rawDur : 'Unspecified',
                                 'url'        => '/student/curriculum/module?course=' . rawurlencode($code) . '&module=' . $modNum . '&lesson=' . rawurlencode($lCode),
                             ];
                         }
@@ -131,6 +129,7 @@ class DashboardController
             ]);
             $lastAccessedTs = !empty($accessCandidates) ? max($accessCandidates) : 0;
             $lastAccessed = $lastAccessedTs > 0 ? gmdate('Y-m-d H:i:s', $lastAccessedTs) : (string)$row['enrolled_at'];
+            $cmsThumb = $cms ? Validator::safeMediaUrl($cms['thumbnail_url'] ?? '') : '';
 
             $enrolledCourses[] = [
                 'code'          => $code,
@@ -138,7 +137,7 @@ class DashboardController
                 'progress_pct'  => $pct,
                 'done_lessons'  => $done,
                 'total_lessons' => $totalLessons,
-                'image'         => $imgCycle[$idx % count($imgCycle)],
+                'image'         => ($cmsThumb !== null && $cmsThumb !== '') ? $cmsThumb : null,
                 'updated_at'    => $lastAccessed,
                 'updated_ts'    => $lastAccessedTs,
                 'is_cms'        => (bool)$cms,
@@ -220,6 +219,8 @@ class DashboardController
             'enrolledCourses'       => $enrolledCourses,
             'activeCourse'          => $activeCourse,
             'completedLessonsTotal' => $completedLessonsTotal,
+            'totalStudySeconds'     => $totalStudySeconds,
+            'studyHoursDisplay'     => number_format(round($totalStudySeconds / 3600, 1), 1),
             'activeLiveClass'       => $activeLiveClass,
             'nextLiveClass'         => $nextLiveClass,
             'notices'               => $notices,

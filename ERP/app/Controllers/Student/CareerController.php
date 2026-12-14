@@ -70,7 +70,7 @@ class CareerController
             $op['icon_type'] = $icon;
             $op['employment_type'] = $op['employment_type'] ?: $roleLabel;
             $op['deadline'] = $op['deadline'] ?: 'Open';
-            $op['application_email'] = $op['application_email'] ?: 'careers@kalavanta.edu';
+            $op['application_email'] = !empty($op['application_email']) ? (string)$op['application_email'] : null;
             $op['has_applied'] = isset($appliedMap[$opId]);
             $op['application_status'] = $appliedMap[$opId]['status'] ?? null;
             $op['applied_at'] = $appliedMap[$opId]['applied_at'] ?? null;
@@ -97,7 +97,7 @@ class CareerController
                 'description'        => 'Application history preserved from snapshot.',
                 'skills'             => '',
                 'deadline'           => 'Closed / Archived',
-                'application_email'  => 'careers@kalavanta.edu',
+                'application_email'  => null,
                 'status'             => 'closed',
                 'category'           => 'full-time',
                 'role_label'         => (string)($app['employment_type_snapshot'] ?: 'Archived'),
@@ -255,7 +255,7 @@ class CareerController
             $pr['category_label'] = $categoryLabel;
             $pr['icon_type'] = $icon;
             $pr['is_past'] = ($category === 'past');
-            $pr['contact_email'] = $pr['contact_email'] ?: 'projects@kalavanta.edu';
+            $pr['contact_email'] = !empty($pr['contact_email']) ? (string)$pr['contact_email'] : null;
             $pr['has_applied'] = isset($joinedMap[$prId]);
             $pr['application_status'] = $joinedMap[$prId]['status'] ?? null;
             return $pr;
@@ -281,7 +281,7 @@ class CareerController
                 'location'           => 'Remote',
                 'description'        => 'Project application history preserved from snapshot.',
                 'skills'             => '',
-                'contact_email'      => 'projects@kalavanta.edu',
+                'contact_email'      => null,
                 'status'             => 'completed',
                 'category'           => 'past',
                 'category_label'     => 'Past',

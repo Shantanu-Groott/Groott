@@ -95,4 +95,19 @@ class Validator
         $scheme = strtolower((string)parse_url($s, PHP_URL_SCHEME));
         return in_array($scheme, ['http', 'https'], true) ? $s : null;
     }
+
+    /**
+     * Validate CMS media/thumbnail paths (allows safe app-relative `/assets/...` or `http(s)://` URLs).
+     */
+    public static function safeMediaUrl(mixed $val): ?string
+    {
+        $s = trim((string)($val ?? ''));
+        if ($s === '') {
+            return '';
+        }
+        if (str_starts_with($s, '/') && !str_starts_with($s, '//') && !str_contains($s, '..') && !str_contains($s, '\\')) {
+            return preg_match('#^/[A-Za-z0-9/_\.\-]+$#', $s) === 1 ? $s : null;
+        }
+        return self::safeHttpUrl($s);
+    }
 }

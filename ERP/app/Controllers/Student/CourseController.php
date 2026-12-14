@@ -593,6 +593,113 @@ class CourseController
         ]);
     }
 
+    /**
+     * Records verified active study time spent in the lesson workspace (`POST /student/curriculum/track-time`).
+     */
+    public function trackTime(Request $request, Response $response): void
+    {
+        if (!Csrf::verify($request->input('_csrf'))) {
+            $response->json(['success' => false, 'message' => 'Security token expired.'], 419);
+            return;
+        }
+
+        $student = Student::requireCurrent($response, true);
+        if (!$student) {
+            return;
+        }
+        $studentId = (int)$student['id'];
+
+        $courseCode = strtoupper(trim((string)$request->input('course_code', '')));
+        $lessonCode = trim((string)$request->input('lesson_code', ''));
+        $seconds = (int)$request->input('seconds', 0);
+
+        if ($courseCode === '' || $lessonCode === '' || $seconds <= 0) {
+            $response->json(['success' => false, 'message' => 'Invalid study time payload.'], 422);
+            return;
+        }
+
+        // Bound each heartbeat delta to 120s so stale or hibernated tabs cannot artificially inflate hours
+        $delta = min(120, max(1, $seconds));
+
+        $cmsCurricula = ContentCatalog::getCurriculaByCode();
+        $lessonContentUid = null;
+        $validLesson = false;
+        if (isset($cmsCurricula[$courseCode]['modules'])) {
+            foreach ($cmsCurricula[$courseCode]['modules'] as $cm) {
+                foreach (($cm['lessons'] ?? []) as $cl) {
+                    if ((string)$cl['id'] === $lessonCode) {
+                        $lessonContentUid = $cl['external_uid'] ?? null;
+                        $validLesson = true;
+                        break 2;
+                    }
+                }
+            }
+        }
+        if (!$validLesson) {
+            $response->json(['success' => false, 'message' => 'Unknown course lesson.'], 404);
+            return;
+        }
+
+        $db = Database::getConnection();
+        $db->beginTransaction();
+        try {
+            $subStmt = $db->prepare('SELECT id FROM subjects WHERE UPPER(code) = :code LIMIT 1');
+            $subStmt->execute(['code' => $courseCode]);
+            $subject = $subStmt->fetch();
+            if (!$subject) {
+                $db->rollBack();
+                $response->json(['success' => false, 'message' => 'Course subject not found.'], 404);
+                return;
+            }
+
+            $enrCheck = $db->prepare("SELECT id FROM student_enrollments WHERE student_id = :sid AND subject_id = :subid AND status != 'dropped' LIMIT 1");
+            $enrCheck->execute(['sid' => $studentId, 'subid' => (int)$subject['id']]);
+            if (!$enrCheck->fetch()) {
+                $db->rollBack();
+                $response->json(['success' => false, 'message' => 'Course enrollment required.'], 403);
+                return;
+            }
+
+            $up = $db->prepare("
+                INSERT INTO student_lesson_progress (student_id, subject_code, lesson_code, content_uid, status, time_spent_seconds, last_studied_at)
+                VALUES (:sid, :cc, :lc, :cuid, 'in_progress', :delta, UTC_TIMESTAMP())
+                ON DUPLICATE KEY UPDATE
+                    time_spent_seconds = time_spent_seconds + :delta2,
+                    last_studied_at = UTC_TIMESTAMP(),
+                    content_uid = COALESCE(VALUES(content_uid), content_uid)
+            ");
+            $up->execute([
+                'sid'    => $studentId,
+                'cc'     => $courseCode,
+                'lc'     => $lessonCode,
+                'cuid'   => $lessonContentUid,
+                'delta'  => $delta,
+                'delta2' => $delta,
+            ]);
+
+            $db->prepare('UPDATE student_enrollments SET last_accessed_at = UTC_TIMESTAMP() WHERE student_id = :sid AND subject_id = :subid')
+               ->execute(['sid' => $studentId, 'subid' => (int)$subject['id']]);
+
+            $totStmt = $db->prepare('SELECT time_spent_seconds FROM student_lesson_progress WHERE student_id = :sid AND subject_code = :cc AND lesson_code = :lc LIMIT 1');
+            $totStmt->execute(['sid' => $studentId, 'cc' => $courseCode, 'lc' => $lessonCode]);
+            $lessonSeconds = (int)$totStmt->fetchColumn();
+
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            $response->json(['success' => false, 'message' => 'Unable to record study time.'], 500);
+            return;
+        }
+
+        $response->json([
+            'success'            => true,
+            'recorded_seconds'   => $delta,
+            'lesson_total_secs'  => $lessonSeconds,
+        ]);
+    }
+
     private function buildCmsModules(array $cmsCurriculum): array
     {
         $modules = [];
@@ -622,7 +729,7 @@ class CourseController
                     'display_code'       => $shortCode,
                     'title'              => (string)$l['title'],
                     'status'             => 'not_started',
-                    'duration'           => (string)($l['duration'] ?: '2 hours'),
+                    'duration'           => trim((string)($l['duration'] ?? '')) ?: 'Unspecified',
                     'notes_file'         => $rawNotesFile !== '' ? basename($rawNotesFile) : '',
                     'notes_available'    => $notesAvailable,
                     'notes_download_url' => $notesAvailable

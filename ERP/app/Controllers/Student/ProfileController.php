@@ -13,6 +13,7 @@ use App\Models\Student;
 use App\Models\User;
 use App\Core\Database;
 use App\Services\AuditService;
+use App\Services\PortalPolicyService;
 
 class ProfileController
 {
@@ -69,14 +70,19 @@ class ProfileController
 
         $enrolledCount = 0;
         $completedLessons = 0;
+        $totalStudySeconds = 0;
         try {
-            $stmtEnr = $db->prepare("SELECT COUNT(*) FROM student_enrollments WHERE student_id = :sid");
+            $stmtEnr = $db->prepare("SELECT COUNT(*) FROM student_enrollments WHERE student_id = :sid AND status != 'dropped'");
             $stmtEnr->execute(['sid' => $studentDbId]);
             $enrolledCount = (int)$stmtEnr->fetchColumn();
 
             $stmtLes = $db->prepare("SELECT COUNT(*) FROM student_lesson_progress WHERE student_id = :sid AND status = 'completed'");
             $stmtLes->execute(['sid' => $studentDbId]);
             $completedLessons = (int)$stmtLes->fetchColumn();
+
+            $stmtTime = $db->prepare("SELECT COALESCE(SUM(time_spent_seconds), 0) FROM student_lesson_progress WHERE student_id = :sid");
+            $stmtTime->execute(['sid' => $studentDbId]);
+            $totalStudySeconds = (int)$stmtTime->fetchColumn();
         } catch (\Throwable $e) {
             // Tables might not exist during isolated runs
         }
@@ -85,68 +91,85 @@ class ProfileController
         $activityData = $this->generateContributionHistory($db, $studentDbId, (int)($student['user_id'] ?? $userId));
 
         $stats = [
-            'cgpa' => $cgpa,
-            'attendance_rate' => ($attStats['percentage'] ?? 0) . '%',
-            'completed_labs' => $completedLessons > 0 ? $completedLessons : count($marks),
-            'enrolled_courses' => $enrolledCount,
-            'study_hours' => ((int)($attStats['present'] ?? 0) * 2) + ($completedLessons * 3),
+            'cgpa'                => $cgpa,
+            'attendance_rate'     => ($attStats['percentage'] ?? 0) . '%',
+            'completed_labs'      => $completedLessons,
+            'enrolled_courses'    => $enrolledCount,
+            'study_hours'         => number_format(round($totalStudySeconds / 3600, 1), 1),
             'total_contributions' => $activityData['total'],
         ];
 
-        // Dynamic academic standing & earned badges based on DB thresholds
+        // Dynamic academic standing & earned badges governed by CMS achievement policies
+        $policies = PortalPolicyService::getAchievementPolicies();
         $badges = [];
-        if ((float)($attStats['percentage'] ?? 0) >= 75) {
+
+        $attPol = $policies['consistent_scholar'] ?? [];
+        $minAtt = (float)($attPol['min_attendance_pct'] ?? 75);
+        if (!empty($attPol['enabled']) && (float)($attStats['percentage'] ?? 0) >= $minAtt) {
             $badges[] = [
-                'id' => 'attendance_regular',
-                'title' => 'Consistent Scholar',
-                'category' => 'Attendance',
-                'description' => 'Maintained ' . ($attStats['percentage'] ?? 0) . '% verified class attendance above the 75% threshold.',
-                'icon' => 'shield',
+                'id'          => 'attendance_regular',
+                'title'       => (string)($attPol['title'] ?? 'Consistent Scholar'),
+                'category'    => (string)($attPol['category'] ?? 'Attendance'),
+                'description' => 'Maintained ' . ($attStats['percentage'] ?? 0) . '% verified class attendance (threshold: ' . rtrim(rtrim(number_format($minAtt, 1), '0'), '.') . '%).',
+                'icon'        => (string)($attPol['icon'] ?? 'shield'),
                 'earned_date' => date('M Y'),
-                'badge_color' => '#1c4b32',
-                'badge_bg' => '#d7e8db',
-                'status' => 'Verified Record',
+                'badge_color' => (string)($attPol['badge_color'] ?? '#1c4b32'),
+                'badge_bg'    => (string)($attPol['badge_bg'] ?? '#d7e8db'),
+                'status'      => (string)($attPol['status'] ?? 'Verified Record'),
             ];
         }
-        if ($avgPct >= 85) {
+
+        $honorPol = $policies['honor_roll'] ?? [];
+        $minAvg = (float)($honorPol['min_avg_pct'] ?? 85);
+        if (!empty($honorPol['enabled']) && $avgPct >= $minAvg && count($marks) > 0) {
             $badges[] = [
-                'id' => 'honor_roll',
-                'title' => "Dean's Honor Roll",
-                'category' => 'Academic Excellence',
-                'description' => 'Achieved ' . number_format($avgPct, 1) . '% overall examination average across evaluated subjects.',
-                'icon' => 'trophy',
+                'id'          => 'honor_roll',
+                'title'       => (string)($honorPol['title'] ?? "Dean's Honor Roll"),
+                'category'    => (string)($honorPol['category'] ?? 'Academic Excellence'),
+                'description' => 'Achieved ' . number_format($avgPct, 1) . '% overall examination average (threshold: ' . rtrim(rtrim(number_format($minAvg, 1), '0'), '.') . '%).',
+                'icon'        => (string)($honorPol['icon'] ?? 'trophy'),
                 'earned_date' => date('M Y'),
-                'badge_color' => '#744210',
-                'badge_bg' => '#fef3c7',
-                'status' => 'Academic Award',
+                'badge_color' => (string)($honorPol['badge_color'] ?? '#744210'),
+                'badge_bg'    => (string)($honorPol['badge_bg'] ?? '#fef3c7'),
+                'status'      => (string)($honorPol['status'] ?? 'Academic Award'),
             ];
         }
-        if ($enrolledCount >= 1) {
+
+        $trackPol = $policies['track_specialist'] ?? [];
+        $minEnr = (int)($trackPol['min_enrolled_courses'] ?? 1);
+        if (!empty($trackPol['enabled']) && $enrolledCount >= $minEnr) {
             $badges[] = [
-                'id' => 'curriculum_explorer',
-                'title' => 'Track Specialist',
-                'category' => $trackEnrolled,
+                'id'          => 'curriculum_explorer',
+                'title'       => (string)($trackPol['title'] ?? 'Track Specialist'),
+                'category'    => $trackEnrolled,
                 'description' => "Actively enrolled in {$enrolledCount} technical curriculum course(s).",
-                'icon' => 'key',
+                'icon'        => (string)($trackPol['icon'] ?? 'key'),
                 'earned_date' => !empty($admittedOn) ? date('M Y', strtotime($admittedOn)) : date('M Y'),
-                'badge_color' => '#2d6a4f',
-                'badge_bg' => '#e2ece4',
-                'status' => 'Active Enrollment',
+                'badge_color' => (string)($trackPol['badge_color'] ?? '#2d6a4f'),
+                'badge_bg'    => (string)($trackPol['badge_bg'] ?? '#e2ece4'),
+                'status'      => (string)($trackPol['status'] ?? 'Active Enrollment'),
             ];
         }
-        foreach ($marks as $mk) {
-            if ((float)$mk['marks_obtained'] >= 90) {
-                $badges[] = [
-                    'id' => 'distinction_' . (int)$mk['id'],
-                    'title' => ($mk['subject_name'] ?? 'Subject') . ' Distinction',
-                    'category' => $mk['subject_code'] ?? 'Assessment',
-                    'description' => 'Scored ' . (float)$mk['marks_obtained'] . '/' . (float)$mk['max_marks'] . ' in ' . ($mk['exam_name'] ?? 'Exam') . '.',
-                    'icon' => 'target',
-                    'earned_date' => !empty($mk['exam_date']) ? date('M d, Y', strtotime($mk['exam_date'])) : date('M Y'),
-                    'badge_color' => '#1b4332',
-                    'badge_bg' => '#d8f3dc',
-                    'status' => 'Verified Score',
-                ];
+
+        $distPol = $policies['subject_distinction'] ?? [];
+        $minDistPct = (float)($distPol['min_score_pct'] ?? 90);
+        if (!empty($distPol['enabled'])) {
+            foreach ($marks as $mk) {
+                $mkMax = (float)($mk['max_marks'] ?: 100);
+                $mkPct = $mkMax > 0 ? (((float)$mk['marks_obtained'] / $mkMax) * 100.0) : 0.0;
+                if ($mkPct >= $minDistPct) {
+                    $badges[] = [
+                        'id'          => 'distinction_' . (int)$mk['id'],
+                        'title'       => ($mk['subject_name'] ?? 'Subject') . ' Distinction',
+                        'category'    => $mk['subject_code'] ?? 'Assessment',
+                        'description' => 'Scored ' . number_format($mkPct, 1) . '% (' . (float)$mk['marks_obtained'] . '/' . $mkMax . ') in ' . ($mk['exam_name'] ?? 'Exam') . '.',
+                        'icon'        => (string)($distPol['icon'] ?? 'target'),
+                        'earned_date' => !empty($mk['exam_date']) ? date('M d, Y', strtotime($mk['exam_date'])) : date('M Y'),
+                        'badge_color' => (string)($distPol['badge_color'] ?? '#1b4332'),
+                        'badge_bg'    => (string)($distPol['badge_bg'] ?? '#d8f3dc'),
+                        'status'      => (string)($distPol['status'] ?? 'Verified Score'),
+                    ];
+                }
             }
         }
 

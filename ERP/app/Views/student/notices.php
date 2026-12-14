@@ -36,6 +36,7 @@ $totalNotices = count($notices);
                 <button type="button" class="notice-filter-btn" data-filter="exam" onclick="filterNotices('exam', this)">Examinations</button>
                 <button type="button" class="notice-filter-btn" data-filter="academic" onclick="filterNotices('academic', this)">Academic</button>
                 <button type="button" class="notice-filter-btn" data-filter="event" onclick="filterNotices('event', this)">Events</button>
+                <button type="button" class="notice-filter-btn" data-filter="system" onclick="filterNotices('system', this)">System</button>
                 <button type="button" class="notice-filter-btn" data-filter="urgent" onclick="filterNotices('urgent', this)">Urgent</button>
             </div>
 

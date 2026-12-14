@@ -209,11 +209,25 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @sql = IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='portal_notices' AND INDEX_NAME='idx_pn_urgent_created')=0, 'ALTER TABLE `portal_notices` ADD INDEX `idx_pn_urgent_created` (`is_urgent`, `created_at`)', 'DO 0');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
--- 8. Record applied migrations in schema_migrations
+-- 8. Add CMS course thumbnails & configurable grading/achievement policy settings
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='curricula' AND COLUMN_NAME='thumbnail_url')=0, 'ALTER TABLE `curricula` ADD COLUMN `thumbnail_url` VARCHAR(255) NULL AFTER `description`', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+UPDATE `curricula` SET `thumbnail_url` = '/assets/img/course-network.png' WHERE UPPER(`code`) = 'CYB-401' AND (`thumbnail_url` IS NULL OR `thumbnail_url` = '');
+UPDATE `curricula` SET `thumbnail_url` = '/assets/img/course-hacking.png' WHERE UPPER(`code`) = 'DSC-402' AND (`thumbnail_url` IS NULL OR `thumbnail_url` = '');
+UPDATE `curricula` SET `thumbnail_url` = '/assets/img/course-crypto.png' WHERE UPPER(`code`) = 'OPS-403' AND (`thumbnail_url` IS NULL OR `thumbnail_url` = '');
+UPDATE `curricula` SET `thumbnail_url` = '/assets/img/course-incident.png' WHERE UPPER(`code`) = 'FLT-404' AND (`thumbnail_url` IS NULL OR `thumbnail_url` = '');
+
+INSERT IGNORE INTO `portal_settings` (`setting_key`, `setting_value`) VALUES
+  ('grading_scheme', '{"grades":[{"min":90,"grade":"A+","status":"Excellent","bucket":"90_100"},{"min":85,"grade":"A","status":"Good","bucket":"80_90"},{"min":80,"grade":"A-","status":"Good","bucket":"80_90"},{"min":75,"grade":"B+","status":"Passed","bucket":"70_80"},{"min":70,"grade":"B","status":"Passed","bucket":"70_80"},{"min":0,"grade":"C","status":"Needs Review","bucket":"under_70"}],"buckets":[{"key":"90_100","label":"90% \u2013 100%","color":"#2d6a4f"},{"key":"80_90","label":"80% \u2013 90%","color":"#52b788"},{"key":"70_80","label":"70% \u2013 80%","color":"#f59e0b"},{"key":"under_70","label":"< 70%","color":"#dc2626"}]}'),
+  ('achievement_policies', '{"consistent_scholar":{"enabled":true,"min_attendance_pct":75,"title":"Consistent Scholar","category":"Attendance","icon":"shield","badge_color":"#1c4b32","badge_bg":"#d7e8db","status":"Verified Record"},"honor_roll":{"enabled":true,"min_avg_pct":85,"title":"Dean''s Honor Roll","category":"Academic Excellence","icon":"trophy","badge_color":"#744210","badge_bg":"#fef3c7","status":"Academic Award"},"track_specialist":{"enabled":true,"min_enrolled_courses":1,"title":"Track Specialist","icon":"key","badge_color":"#2d6a4f","badge_bg":"#e2ece4","status":"Active Enrollment"},"subject_distinction":{"enabled":true,"min_score_pct":90,"icon":"target","badge_color":"#1b4332","badge_bg":"#d8f3dc","status":"Verified Score"}}');
+
+-- 9. Record applied migrations in schema_migrations
 INSERT IGNORE INTO `schema_migrations` (`migration`, `batch`, `checksum`) VALUES
   ('2026_12_11_000001_baseline_content_schema.php', 1, 'b24b21f79d448f8400ceda1c96e793d0d3166974dd2aa5d083bd9f3e13038c25'),
   ('2026_12_11_000002_standardize_collations_and_add_foreign_keys.php', 1, '6ab3dc528d85127bcda1419013ed679193f7428923c7475d1ddaa0975eeebb5a'),
   ('2026_12_11_000003_add_external_uids_soft_delete_and_indexes.php', 1, '8537f82ff1d1e20487c383b716a5218cf99db94e02ff2796452a3b63ea055e54'),
-  ('2026_12_11_000004_deduplicate_online_exam_question_fks.php', 1, '94e6488f370afa244b989b95d23270f708372e8782c4e645c7192af43c0e41d2');
+  ('2026_12_11_000004_deduplicate_online_exam_question_fks.php', 1, '94e6488f370afa244b989b95d23270f708372e8782c4e645c7192af43c0e41d2'),
+  ('2026_12_14_000001_add_thumbnails_settings_and_policies.php', 1, 'd90d1c105babb4a7a6c2f21551c9aeecf88d01935895904155fedc6c691ebce3');
 
 SET FOREIGN_KEY_CHECKS = 1;

@@ -148,10 +148,13 @@ CREATE TABLE IF NOT EXISTS `student_lesson_progress` (
   `lesson_code` VARCHAR(80) NOT NULL,
   `content_uid` CHAR(36) NULL,
   `status` ENUM('not_started', 'in_progress', 'completed') NOT NULL DEFAULT 'not_started',
+  `time_spent_seconds` INT UNSIGNED NOT NULL DEFAULT 0,
+  `last_studied_at` DATETIME NULL,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
   UNIQUE KEY `uniq_student_lesson` (`student_id`, `subject_code`, `lesson_code`),
-  INDEX `idx_slp_student_subject` (`student_id`, `subject_code`)
+  INDEX `idx_slp_student_subject` (`student_id`, `subject_code`),
+  INDEX `idx_slp_student_studied` (`student_id`, `last_studied_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 8. Attendance Records
@@ -164,7 +167,6 @@ CREATE TABLE IF NOT EXISTS `attendance` (
   `remarks` VARCHAR(150) NULL,
   FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`verified_fee_id`) REFERENCES `fees`(`id`) ON DELETE SET NULL,
   INDEX `idx_attendance_student_subj_date` (`student_id`, `subject_id`, `date`),
   INDEX `idx_attendance_student_date` (`student_id`, `date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -289,6 +291,8 @@ CREATE TABLE IF NOT EXISTS `announcements` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `author_id` INT UNSIGNED NULL,
   `audience` ENUM('all', 'students') NOT NULL DEFAULT 'students',
+  `category` VARCHAR(64) NOT NULL DEFAULT 'Academic',
+  `is_urgent` TINYINT(1) NOT NULL DEFAULT 0,
   `title` VARCHAR(180) NOT NULL,
   `body` TEXT NOT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

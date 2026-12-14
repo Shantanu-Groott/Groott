@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS `curricula` (
   `code` VARCHAR(64) NOT NULL UNIQUE,
   `title` VARCHAR(255) NOT NULL,
   `description` TEXT NULL,
+  `thumbnail_url` VARCHAR(255) NULL,
   `level` VARCHAR(64) NOT NULL DEFAULT '',
   `duration_weeks` INT NOT NULL DEFAULT 0,
   `batch_timing` VARCHAR(128) NOT NULL DEFAULT '',

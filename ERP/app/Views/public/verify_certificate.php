@@ -131,10 +131,12 @@
                     <div class="meta-label">Issued Date</div>
                     <div class="meta-val"><?= htmlspecialchars((string)$record['issued_on_formatted']) ?></div>
                 </div>
-                <div class="meta-box">
-                    <div class="meta-label">Authorized Signatory</div>
-                    <div class="meta-val"><?= htmlspecialchars((string)$record['issued_by']) ?></div>
-                </div>
+                <?php if (!empty($record['issued_by'])): ?>
+                    <div class="meta-box">
+                        <div class="meta-label">Authorized Signatory</div>
+                        <div class="meta-val"><?= htmlspecialchars((string)$record['issued_by']) ?></div>
+                    </div>
+                <?php endif; ?>
                 <?php if (!empty($record['subject_name'])): ?>
                     <div class="meta-box">
                         <div class="meta-label">Course / Track</div>

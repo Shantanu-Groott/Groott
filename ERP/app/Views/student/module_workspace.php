@@ -565,7 +565,7 @@ if (!empty($initialLessonCode)) {
                         <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
                             <span id="ws-lesson-code" class="ws-code-pill" style="margin-bottom: 0;">Lesson</span>
                             <span id="ws-lesson-duration" style="font-size: 0.76rem; font-weight: 700; color: var(--text-muted); background: #f1f5f2; padding: 4px 11px; border-radius: 999px;">
-                                2 hours
+                                Unspecified
                             </span>
                         </div>
                         <h2 id="ws-lesson-title" class="ws-lesson-title font-serif">Loading lesson...</h2>
@@ -756,7 +756,7 @@ if (!empty($initialLessonCode)) {
 
         const codeBadge = lesson.display_code || lesson.code;
         document.getElementById('ws-lesson-code').textContent = 'Lesson ' + codeBadge;
-        document.getElementById('ws-lesson-duration').textContent = lesson.duration || '2 hours';
+        document.getElementById('ws-lesson-duration').textContent = lesson.duration || 'Unspecified';
         document.getElementById('ws-lesson-title').textContent = lesson.title || '';
         document.getElementById('ws-lesson-summary').textContent = lesson.summary || '';
 
@@ -842,6 +842,7 @@ if (!empty($initialLessonCode)) {
     }
 
     function navigateLesson(delta) {
+        flushStudyTime(false);
         const nextIdx = activeIdx + delta;
         if (nextIdx >= 0 && nextIdx < WS_LESSONS.length) {
             activeIdx = nextIdx;
@@ -907,10 +908,54 @@ if (!empty($initialLessonCode)) {
         renderLessonsSidebar();
     });
 
+    // Actual study time heartbeat tracker (records visible workspace seconds cleanly)
+    let studyTickStart = Date.now();
+    function flushStudyTime(useBeacon) {
+        const lesson = WS_LESSONS[activeIdx];
+        if (!lesson) return;
+        const now = Date.now();
+        const elapsed = Math.floor((now - studyTickStart) / 1000);
+        studyTickStart = now;
+        if (elapsed < 5) return;
+
+        const capped = Math.min(120, elapsed);
+        const fd = new FormData();
+        fd.append('_csrf', WS_CSRF_TOKEN);
+        fd.append('course_code', WS_COURSE_CODE);
+        fd.append('lesson_code', lesson.code);
+        fd.append('seconds', String(capped));
+
+        if (useBeacon && navigator.sendBeacon) {
+            navigator.sendBeacon('/student/curriculum/track-time', fd);
+            return;
+        }
+        fetch('/student/curriculum/track-time', {
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            body: fd,
+            keepalive: true
+        }).catch(() => {});
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushStudyTime(true);
+        } else {
+            studyTickStart = Date.now();
+        }
+    });
+    window.addEventListener('pagehide', () => flushStudyTime(true));
+    setInterval(() => {
+        if (document.visibilityState === 'visible') {
+            flushStudyTime(false);
+        }
+    }, 30000);
+
     document.addEventListener('DOMContentLoaded', () => {
         updateModuleProgress();
         renderLessonsSidebar();
         renderActiveLesson();
+        studyTickStart = Date.now();
     });
     </script>
 </body>

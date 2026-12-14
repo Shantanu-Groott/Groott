@@ -53,8 +53,8 @@ class CertificateController
                 'category_label' => $palette[0],
                 'issued_on'      => date('M d, Y', strtotime((string)$r['issued_on'])),
                 'cert_code'      => $code,
-                'issued_by'      => (string)($r['issued_by'] ?: 'Academic Dean'),
-                'instructor'     => (string)($r['instructor_name'] ?: ($r['issued_by'] ?: 'Faculty Lead')),
+                'issued_by'      => trim((string)($r['issued_by'] ?? '')),
+                'instructor'     => trim((string)($r['instructor_name'] ?? '')),
                 'icon_color'     => $palette[1],
                 'icon_bg'        => $palette[2],
                 'border_color'   => $palette[3],
@@ -148,8 +148,8 @@ class CertificateController
             'category_label' => $catLabel,
             'issued_on'      => date('M d, Y', strtotime((string)$row['issued_on'])),
             'cert_code'      => $certCode,
-            'issued_by'      => (string)($row['issued_by'] ?: 'Academic Dean'),
-            'instructor'     => (string)($row['instructor_name'] ?: ($row['issued_by'] ?: 'Faculty Lead')),
+            'issued_by'      => trim((string)($row['issued_by'] ?? '')),
+            'instructor'     => trim((string)($row['instructor_name'] ?? '')),
             'verify_url'     => $verifyUrl,
         ]);
 

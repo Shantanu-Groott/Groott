@@ -35,7 +35,7 @@ class Mark
                    s.instructor_name, s.instructor_title,
                    d.name as department_name,
                    (SELECT COUNT(*) FROM marks m2 WHERE m2.exam_id = m.exam_id AND m2.subject_id = m.subject_id) AS cohort_total,
-                   (SELECT COUNT(*) + 1 FROM marks m3 WHERE m3.exam_id = m.exam_id AND m3.subject_id = m.subject_id AND m3.marks_obtained > m.marks_obtained) AS cohort_rank
+                   (SELECT COUNT(*) + 1 FROM marks m3 WHERE m3.exam_id = m.exam_id AND m3.subject_id = m.subject_id AND (m3.marks_obtained / NULLIF(m3.max_marks, 0)) > (m.marks_obtained / NULLIF(m.max_marks, 0))) AS cohort_rank
             FROM marks m
             JOIN exams e ON m.exam_id = e.id
             JOIN subjects s ON m.subject_id = s.id

@@ -12,6 +12,7 @@
 
 $avg = (float)($overallPercentage ?? 0.0);
 $examCount = (int)($totalExams ?? count($marks));
+$subjectRecordCount = (int)($totalSubjectRecords ?? count($marks));
 
 $gaugeRadius = 75;
 $circumference = 471.24;
@@ -84,7 +85,7 @@ $deltaVal = $termDelta ?? null;
                     <?= $examCount ?>
                 </div>
                 <div style="font-size: 0.72rem; color: #1a73e8; font-weight: 700;">
-                    <?= $examCount > 0 ? 'Recorded evaluations' : 'Pending grading' ?>
+                    <?= $examCount > 0 ? ($examCount . ' distinct exam' . ($examCount === 1 ? '' : 's') . ' · ' . $subjectRecordCount . ' score' . ($subjectRecordCount === 1 ? '' : 's')) : 'Pending grading' ?>
                 </div>
             </div>
             <!-- Calendar Icon -->
@@ -246,43 +247,25 @@ $deltaVal = $termDelta ?? null;
                 </div>
             </div>
 
-            <!-- Grade Distribution Legend -->
+            <!-- Grade Distribution Legend (CMS Grading Policy) -->
             <div style="display: flex; flex-direction: column; gap: 12px; font-size: 0.82rem; min-width: 145px;">
-                <!-- 90% - 100% -->
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span style="width: 7px; height: 7px; border-radius: 50%; background: #2d6a4f; flex-shrink: 0;"></span>
-                        <span style="color: #183324; font-weight: 600;">90% &ndash; 100%</span>
+                <?php
+                    $bucketsToShow = $distributionBuckets ?? [
+                        ['key' => '90_100',   'label' => '90% – 100%', 'color' => '#2d6a4f', 'count' => (int)($dist['90_100'] ?? 0)],
+                        ['key' => '80_90',    'label' => '80% – 90%',  'color' => '#52b788', 'count' => (int)($dist['80_90'] ?? 0)],
+                        ['key' => '70_80',    'label' => '70% – 80%',  'color' => '#f59e0b', 'count' => (int)($dist['70_80'] ?? 0)],
+                        ['key' => 'under_70', 'label' => '< 70%',      'color' => '#dc2626', 'count' => (int)($dist['under_70'] ?? 0)],
+                    ];
+                ?>
+                <?php foreach ($bucketsToShow as $bk): ?>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="width: 7px; height: 7px; border-radius: 50%; background: <?= htmlspecialchars((string)$bk['color']) ?>; flex-shrink: 0;"></span>
+                            <span style="color: #183324; font-weight: 600;"><?= htmlspecialchars((string)$bk['label']) ?></span>
+                        </div>
+                        <strong style="color: #183324; font-weight: 700; font-variant-numeric: tabular-nums;"><?= (int)($bk['count'] ?? 0) ?></strong>
                     </div>
-                    <strong style="color: #183324; font-weight: 700; font-variant-numeric: tabular-nums;"><?= $dist['90_100'] ?></strong>
-                </div>
-
-                <!-- 80% - 90% -->
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span style="width: 7px; height: 7px; border-radius: 50%; background: #52b788; flex-shrink: 0;"></span>
-                        <span style="color: #183324; font-weight: 600;">80% &ndash; 90%</span>
-                    </div>
-                    <strong style="color: #183324; font-weight: 700; font-variant-numeric: tabular-nums;"><?= $dist['80_90'] ?></strong>
-                </div>
-
-                <!-- 70% - 80% -->
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span style="width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0;"></span>
-                        <span style="color: #183324; font-weight: 600;">70% &ndash; 80%</span>
-                    </div>
-                    <strong style="color: #183324; font-weight: 700; font-variant-numeric: tabular-nums;"><?= $dist['70_80'] ?></strong>
-                </div>
-
-                <!-- < 70% -->
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span style="width: 7px; height: 7px; border-radius: 50%; background: #dc2626; flex-shrink: 0;"></span>
-                        <span style="color: #183324; font-weight: 600;">&lt; 70%</span>
-                    </div>
-                    <strong style="color: #183324; font-weight: 700; font-variant-numeric: tabular-nums;"><?= $dist['under_70'] ?></strong>
-                </div>
+                <?php endforeach; ?>
             </div>
 
         </div>
@@ -301,7 +284,7 @@ $deltaVal = $termDelta ?? null;
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
                 </svg>
                 <h3 style="font-size: 0.98rem; font-weight: 700; color: #183324; margin: 0;">
-                    Exam Grades (<span id="exam-total-count"><?= $examCount ?></span> Total)
+                    Exam Grades (<span id="exam-total-count"><?= $subjectRecordCount ?></span> Subject Record<?= $subjectRecordCount === 1 ? '' : 's' ?>)
                 </h3>
             </div>
 

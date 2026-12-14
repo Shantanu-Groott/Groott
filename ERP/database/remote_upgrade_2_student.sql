@@ -297,12 +297,30 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @sql = IF((SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='student_enrollments' AND COLUMN_NAME='verified_fee_id' AND REFERENCED_TABLE_NAME='fees')=0, 'ALTER TABLE `student_enrollments` ADD CONSTRAINT `fk_se_verified_fee` FOREIGN KEY (`verified_fee_id`) REFERENCES `fees`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'DO 0');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- 10c. Add real study-time tracking columns & explicit announcement categories
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='student_lesson_progress' AND COLUMN_NAME='time_spent_seconds')=0, 'ALTER TABLE `student_lesson_progress` ADD COLUMN `time_spent_seconds` INT UNSIGNED NOT NULL DEFAULT 0 AFTER `status`', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='student_lesson_progress' AND COLUMN_NAME='last_studied_at')=0, 'ALTER TABLE `student_lesson_progress` ADD COLUMN `last_studied_at` DATETIME NULL AFTER `time_spent_seconds`', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='student_lesson_progress' AND INDEX_NAME='idx_slp_student_studied')=0, 'ALTER TABLE `student_lesson_progress` ADD INDEX `idx_slp_student_studied` (`student_id`, `last_studied_at`)', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='announcements' AND COLUMN_NAME='category')=0, "ALTER TABLE `announcements` ADD COLUMN `category` VARCHAR(64) NOT NULL DEFAULT 'Academic' AFTER `audience`", 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='announcements' AND COLUMN_NAME='is_urgent')=0, 'ALTER TABLE `announcements` ADD COLUMN `is_urgent` TINYINT(1) NOT NULL DEFAULT 0 AFTER `category`', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+UPDATE `announcements` SET `category` = 'Event' WHERE `id` = 1 AND `category` = 'Academic' AND `title` LIKE '%Hackathon%';
+UPDATE `announcements` SET `category` = 'System' WHERE `id` = 2 AND `category` = 'Academic' AND `title` LIKE '%Maintenance%';
+UPDATE `announcements` SET `category` = 'Academic', `is_urgent` = 1 WHERE `id` = 3 AND `title` LIKE '%Guidelines%';
+
 -- 11. Record applied migrations in schema_migrations
 INSERT IGNORE INTO `schema_migrations` (`migration`, `batch`, `checksum`) VALUES
   ('2026_12_11_000001_baseline_student_schema.php', 1, '5646ec418572619228470c0f119c368301a0a4ffe93a922f2bcda28eae82d20c'),
   ('2026_12_11_000002_reconcile_student_drift_and_collations.php', 1, 'd1c0099ce57ea4b81cc5c0d373e85b28cccd1d5c769829931c059fdd364e697f'),
   ('2026_12_11_000003_cross_db_uids_snapshots_and_indexes.php', 1, '3e51e11ea35a03e0d5c9d565ec2efbc855c353755c415f1f293f685414067ff9'),
   ('2026_12_11_000004_backfill_cross_db_uids_and_snapshots.php', 1, '30ca308f4c57e445723a5cef55bf91a20ac2fa8562894267e1fe7a81d1918243'),
-  ('2026_12_14_000001_add_fee_subject_link_and_enrollment_approval.php', 1, '8b383be065f15541f0b39d738ec190318030e9399ac47da55a4f08d4c9861998');
+  ('2026_12_14_000001_add_fee_subject_link_and_enrollment_approval.php', 1, '8b383be065f15541f0b39d738ec190318030e9399ac47da55a4f08d4c9861998'),
+  ('2026_12_14_000002_add_study_time_and_notice_category.php', 1, '200fb3fcdb30d7dbf39a24f9586b8a25ede63d26d6b6d4f0e38c80fedbbd3c8b');
 
 SET FOREIGN_KEY_CHECKS = 1;

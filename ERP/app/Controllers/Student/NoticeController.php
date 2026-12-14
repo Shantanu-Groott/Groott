@@ -35,46 +35,36 @@ class NoticeController
             return strtotime((string)($b['created_at'] ?? '')) <=> strtotime((string)($a['created_at'] ?? ''));
         });
 
+        $catPalettes = [
+            'exam'     => ['filter' => 'exam',     'defaultLabel' => 'Examination',    'bg' => '#eaf5ee', 'color' => '#1c4b32'],
+            'event'    => ['filter' => 'event',    'defaultLabel' => 'Event & Career', 'bg' => '#f3e8ff', 'color' => '#6b21a8'],
+            'system'   => ['filter' => 'system',   'defaultLabel' => 'System',         'bg' => '#fef3c7', 'color' => '#92400e'],
+            'academic' => ['filter' => 'academic', 'defaultLabel' => 'Academic',       'bg' => '#e0f2fe', 'color' => '#0369a1'],
+        ];
+
         $notices = [];
         foreach ($rawNotices as $n) {
-            $titleLower = strtolower($n['title']);
-            
-            // Clean simple categorization (honoring CMS override if supplied)
-            if (!empty($n['category_override'])) {
-                $catMap = [
-                    'exam' => ['Examination', '#eaf5ee', '#1c4b32'],
-                    'event' => ['Event & Career', '#f3e8ff', '#6b21a8'],
-                    'system' => ['System', '#fef3c7', '#92400e'],
-                ];
-                $cKey = strtolower((string)$n['category_override']);
-                $category = isset($catMap[$cKey]) ? $cKey : 'academic';
-                [$categoryLabel, $badgeBg, $badgeColor] = $catMap[$category] ?? ['Academic', '#e0f2fe', '#0369a1'];
-                $isUrgent = !empty($n['is_urgent_override']);
-            } elseif (strpos($titleLower, 'exam') !== false || strpos($titleLower, 'hall ticket') !== false || strpos($titleLower, 'assessment') !== false) {
-                $category = 'exam';
+            // Use explicit CMS/DB category & urgency fields — never infer from title words
+            $rawCat = trim((string)($n['category_override'] ?? $n['category'] ?? ''));
+            $cKey = strtolower($rawCat);
+            $filterSlug = match ($cKey) {
+                'exam', 'examinations', 'examination', 'assessment' => 'exam',
+                'event', 'events', 'placement', 'career', 'hackathon' => 'event',
+                'system', 'maintenance', 'infrastructure' => 'system',
+                default => 'academic',
+            };
+
+            $pal = $catPalettes[$filterSlug];
+            $category = $pal['filter'];
+            $categoryLabel = $rawCat !== '' ? $rawCat : $pal['defaultLabel'];
+            if (strcasecmp($categoryLabel, 'exam') === 0) {
                 $categoryLabel = 'Examination';
-                $badgeBg = '#eaf5ee';
-                $badgeColor = '#1c4b32';
-                $isUrgent = true;
-            } elseif (strpos($titleLower, 'hackathon') !== false || strpos($titleLower, 'internship') !== false || strpos($titleLower, 'recruitment') !== false) {
-                $category = 'event';
-                $categoryLabel = 'Event & Career';
-                $badgeBg = '#f3e8ff';
-                $badgeColor = '#6b21a8';
-                $isUrgent = false;
-            } elseif (strpos($titleLower, 'maintenance') !== false || strpos($titleLower, 'sandbox') !== false) {
-                $category = 'system';
-                $categoryLabel = 'System';
-                $badgeBg = '#fef3c7';
-                $badgeColor = '#92400e';
-                $isUrgent = false;
-            } else {
-                $category = 'academic';
-                $categoryLabel = 'Academic';
-                $badgeBg = '#e0f2fe';
-                $badgeColor = '#0369a1';
-                $isUrgent = (strpos($titleLower, 'review') !== false || strpos($titleLower, 'guidelines') !== false);
             }
+            $badgeBg = $pal['bg'];
+            $badgeColor = $pal['color'];
+            $isUrgent = array_key_exists('is_urgent_override', $n)
+                ? !empty($n['is_urgent_override'])
+                : !empty($n['is_urgent']);
 
             $dateTs = !empty($n['created_at']) ? strtotime($n['created_at']) : time();
 

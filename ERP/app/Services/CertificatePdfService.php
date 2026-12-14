@@ -21,8 +21,8 @@ final class CertificatePdfService
         $description = (string)($cert['description'] ?? '');
         $certCode    = (string)($cert['cert_code'] ?? '');
         $issuedOn    = (string)($cert['issued_on'] ?? '');
-        $issuedBy    = (string)($cert['issued_by'] ?? 'Academic Dean');
-        $instructor  = (string)($cert['instructor'] ?? 'Faculty Lead');
+        $issuedBy    = trim((string)($cert['issued_by'] ?? ''));
+        $instructor  = trim((string)($cert['instructor'] ?? ''));
         $category    = (string)($cert['category_label'] ?? 'Verified Credential');
         $verifyUrl   = (string)($cert['verify_url'] ?? '');
 
@@ -86,19 +86,25 @@ final class CertificatePdfService
         $stream[] = '0.840 0.890 0.855 RG 0.8 w';
         $stream[] = '64 166 m 778 166 l S';
 
-        // Left signature: Course Instructor
-        $stream[] = '0.180 0.255 0.204 RG 0.8 w';
-        $stream[] = '64 102 m 244 102 l S';
-        $stream[] = self::textAt('F3', 13, $instructor, 64, 110, '0.094 0.200 0.141');
-        $stream[] = self::textAt('F2', 9.5, $instructor, 64, 86, '0.094 0.200 0.141');
-        $stream[] = self::textAt('F1', 8.5, 'Course Instructor  |  Issued: ' . $issuedOn, 64, 72, '0.384 0.455 0.404');
+        // Left signature: Verified Course Instructor (render only when verified in DB)
+        if ($instructor !== '') {
+            $stream[] = '0.180 0.255 0.204 RG 0.8 w';
+            $stream[] = '64 102 m 244 102 l S';
+            $stream[] = self::textAt('F3', 13, $instructor, 64, 110, '0.094 0.200 0.141');
+            $stream[] = self::textAt('F2', 9.5, $instructor, 64, 86, '0.094 0.200 0.141');
+            $stream[] = self::textAt('F1', 8.5, 'Course Instructor  |  Issued: ' . $issuedOn, 64, 72, '0.384 0.455 0.404');
+        } else {
+            $stream[] = self::textAt('F1', 8.5, 'Issued: ' . $issuedOn, 64, 72, '0.384 0.455 0.404');
+        }
 
-        // Right signature: Authorized Signatory
-        $stream[] = '0.180 0.255 0.204 RG 0.8 w';
-        $stream[] = '598 102 m 778 102 l S';
-        $stream[] = self::textAt('F3', 13, $issuedBy, 598, 110, '0.094 0.200 0.141');
-        $stream[] = self::textAt('F2', 9.5, $issuedBy, 598, 86, '0.094 0.200 0.141');
-        $stream[] = self::textAt('F1', 8.5, 'Authorized Signatory  |  Kalavanta Edutech', 598, 72, '0.384 0.455 0.404');
+        // Right signature: Verified Issuer / Authorized Signatory (render only when verified in DB)
+        if ($issuedBy !== '') {
+            $stream[] = '0.180 0.255 0.204 RG 0.8 w';
+            $stream[] = '598 102 m 778 102 l S';
+            $stream[] = self::textAt('F3', 13, $issuedBy, 598, 110, '0.094 0.200 0.141');
+            $stream[] = self::textAt('F2', 9.5, $issuedBy, 598, 86, '0.094 0.200 0.141');
+            $stream[] = self::textAt('F1', 8.5, 'Authorized Signatory  |  Kalavanta Edutech', 598, 72, '0.384 0.455 0.404');
+        }
 
         // Bottom Center: Vector QR Code + Verification URL
         $qrX = 381.0;

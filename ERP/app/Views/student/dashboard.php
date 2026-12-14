@@ -29,6 +29,13 @@
                     </div>
                 </div>
 
+                <div style="background: #ffffff; border: 1px solid #d8e2d8; border-radius: 16px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
+                    <div style="font-size: 0.8rem; font-weight: 600; color: #627467; margin-bottom: 6px;">Study Time</div>
+                    <div style="font-size: 1.65rem; font-weight: 700; color: #183324; line-height: 1.2;">
+                        <?= htmlspecialchars((string)($studyHoursDisplay ?? '0.0')) ?> hrs
+                    </div>
+                </div>
+
             </div>
         </div>
 
@@ -82,7 +89,7 @@
                 $upTitle = $upNext['title'] ?? $activeCourse['name'];
                 $upMod = (int)($upNext['module_num'] ?? 1);
                 $upLes = (int)($upNext['lesson_num'] ?? 1);
-                $upDur = $upNext['duration'] ?? '2 hours';
+                $upDur = trim((string)($upNext['duration'] ?? '')) ?: 'Unspecified';
                 $upUrl = $upNext['url'] ?? ('/student/curriculum?course=' . rawurlencode($activeCourse['code']));
             ?>
             <style>
@@ -99,7 +106,7 @@
                 .continue-thumb-box {
                     width: 280px;
                     min-width: 280px;
-                    height: 138px;
+                    height: 230px;
                     border-radius: 14px;
                     overflow: hidden;
                     position: relative;
@@ -139,11 +146,18 @@
 
             <div class="continue-learning-card">
 
-                <!-- Left: Course Artwork Thumbnail + "Active Course" Pill -->
-                <div class="continue-thumb-box">
-                    <img src="<?= htmlspecialchars($activeCourse['image']) ?>"
-                         alt="<?= htmlspecialchars($activeCourse['name']) ?>"
-                         style="width: 100%; height: 100%; object-fit: cover; object-position: center; display: block;">
+                <!-- Left: CMS Course Thumbnail (or Branded Fallback if Unset) + "Active Course" Pill -->
+                <div class="continue-thumb-box" style="<?= empty($activeCourse['image']) ? 'background: linear-gradient(135deg, #1c4b32 0%, #2d6a4f 100%); display: flex; align-items: center; justify-content: center;' : '' ?>">
+                    <?php if (!empty($activeCourse['image'])): ?>
+                        <img src="<?= htmlspecialchars((string)$activeCourse['image']) ?>"
+                             alt="<?= htmlspecialchars($activeCourse['name']) ?>"
+                             style="width: 100%; height: 100%; object-fit: cover; object-position: center; display: block;">
+                    <?php else: ?>
+                        <div style="text-align: center; padding: 20px; color: #ffffff;">
+                            <div style="font-size: 1.6rem; font-weight: 800; letter-spacing: 1px; opacity: 0.95;"><?= htmlspecialchars($activeCourse['code']) ?></div>
+                            <div style="font-size: 0.78rem; font-weight: 600; opacity: 0.85; margin-top: 6px;"><?= htmlspecialchars($activeCourse['name']) ?></div>
+                        </div>
+                    <?php endif; ?>
                     <span style="position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.94); color: #183324; padding: 4px 11px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; box-shadow: 0 2px 6px rgba(0,0,0,0.08);">
                         <span style="width: 7px; height: 7px; border-radius: 50%; background: #22c55e;"></span>
                         <span>Active Course</span>
@@ -251,8 +265,8 @@
                     <?php if (!empty($notices)): ?>
                         <?php foreach ($notices as $notice): ?>
                             <?php
-                                $catLabel = (string)($notice['category_override'] ?? 'Notice');
-                                $isUrgent = !empty($notice['is_urgent_override']);
+                                $catLabel = (string)($notice['category_override'] ?? $notice['category'] ?? 'Academic');
+                                $isUrgent = !empty($notice['is_urgent_override']) || !empty($notice['is_urgent']);
                                 $badgeBg = $isUrgent ? '#fee2e2' : '#f0fdf4';
                                 $badgeColor = $isUrgent ? '#991b1b' : '#166534';
                             ?>

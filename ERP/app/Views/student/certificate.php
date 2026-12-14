@@ -202,11 +202,10 @@ $rollNo = $student['roll_no'] ?? '';
 
                 <!-- Signatures Row -->
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: flex-end; border-top: 1px solid #edf2ed; padding-top: 20px; margin-top: 24px; font-size: 0.76rem;">
-                    <div style="text-align: left;">
+                    <div id="modalCertInstructorCol" style="text-align: left;">
                         <div id="modalCertInstructor" style="font-family: serif; font-style: italic; font-size: 1.05rem; font-weight: 600; color: #183324; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; display: inline-block;">
-                            Faculty Lead
                         </div>
-                        <p id="modalCertInstructorLabel" style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;">Faculty Lead</p>
+                        <p id="modalCertInstructorLabel" style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;"></p>
                         <p style="font-size: 0.68rem; color: #718576; margin: 0;">Course Instructor</p>
                     </div>
 
@@ -216,9 +215,8 @@ $rollNo = $student['roll_no'] ?? '';
                         <a id="modalCertVerifyLink" href="#" target="_blank" rel="noopener" style="font-size: 0.68rem; color: #1c4b32; font-weight: 700; text-decoration: underline;">Verify Online</a>
                     </div>
 
-                    <div style="text-align: right;">
+                    <div id="modalCertIssuerCol" style="text-align: right;">
                         <div id="modalCertIssuer" style="font-family: serif; font-style: italic; font-size: 1.05rem; font-weight: 600; color: #183324; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; display: inline-block;">
-                            Academic Dean
                         </div>
                         <p id="modalCertIssuerLabel" style="font-size: 0.78rem; font-weight: 700; color: #183324; margin: 4px 0 1px 0;">Authorized Signatory</p>
                         <p style="font-size: 0.68rem; color: #718576; margin: 0;">Kalavanta Edutech</p>
@@ -453,10 +451,17 @@ function openCertificateModal(cert) {
     document.getElementById('modalCertDesc').textContent = cert.description || '';
     document.getElementById('modalCertDate').textContent = cert.issued_on || '';
     document.getElementById('modalCertCode').textContent = cert.cert_code || '';
-    document.getElementById('modalCertInstructor').textContent = cert.instructor || 'Faculty Lead';
-    document.getElementById('modalCertInstructorLabel').textContent = cert.instructor || 'Faculty Lead';
-    document.getElementById('modalCertIssuer').textContent = cert.issued_by || 'Academic Dean';
-    document.getElementById('modalCertIssuerLabel').textContent = cert.issued_by || 'Authorized Signatory';
+    const instCol = document.getElementById('modalCertInstructorCol');
+    const instVal = (cert.instructor || '').trim();
+    if (instCol) instCol.style.visibility = instVal ? 'visible' : 'hidden';
+    document.getElementById('modalCertInstructor').textContent = instVal;
+    document.getElementById('modalCertInstructorLabel').textContent = instVal;
+
+    const issCol = document.getElementById('modalCertIssuerCol');
+    const issVal = (cert.issued_by || '').trim();
+    if (issCol) issCol.style.visibility = issVal ? 'visible' : 'hidden';
+    document.getElementById('modalCertIssuer').textContent = issVal;
+    document.getElementById('modalCertIssuerLabel').textContent = issVal ? 'Authorized Signatory' : '';
 
     const dlLink = document.getElementById('modalCertDownloadLink');
     if (dlLink) dlLink.href = cert.download_url || '#';

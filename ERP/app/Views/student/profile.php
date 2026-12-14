@@ -263,9 +263,9 @@ $avatarLetter = strtoupper(substr((string)$fullName, 0, 1));
             </div>
             <div>
                 <span style="font-size: 1.45rem; font-weight: 800; color: #183324; line-height: 1.1; display: block;">
-                    <?= htmlspecialchars($stats['completed_labs']) ?> Labs
+                    <?= (int)($stats['completed_labs'] ?? 0) ?>
                 </span>
-                <span style="font-size: 0.78rem; font-weight: 500; color: #627467;">Completed Exercises</span>
+                <span style="font-size: 0.78rem; font-weight: 500; color: #627467;">Completed Lessons</span>
             </div>
         </div>
 
@@ -277,9 +277,9 @@ $avatarLetter = strtoupper(substr((string)$fullName, 0, 1));
             </div>
             <div>
                 <span style="font-size: 1.45rem; font-weight: 800; color: #183324; line-height: 1.1; display: block;">
-                    <?= htmlspecialchars($stats['study_hours']) ?> hrs
+                    <?= htmlspecialchars((string)$stats['study_hours']) ?> hrs
                 </span>
-                <span style="font-size: 0.78rem; font-weight: 500; color: #627467;">Terminal Practicals</span>
+                <span style="font-size: 0.78rem; font-weight: 500; color: #627467;">Tracked Study Time</span>
             </div>
         </div>
 

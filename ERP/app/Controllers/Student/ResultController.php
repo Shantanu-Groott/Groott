@@ -10,6 +10,7 @@ use App\Core\Session;
 use App\Core\View;
 use App\Models\Mark;
 use App\Models\Student;
+use App\Services\PortalPolicyService;
 
 class ResultController
 {
@@ -21,18 +22,26 @@ class ResultController
         }
 
         $rawMarks = Mark::getByStudent((int)$student['id']);
+        $gradingScheme = PortalPolicyService::getGradingScheme();
 
         $processedMarks = [];
         $totalObtained = 0.0;
         $totalMax = 0.0;
         $highest = null;
         $lowest = null;
-        $dist = [
-            '90_100'   => 0,
-            '80_90'    => 0,
-            '70_80'    => 0,
-            'under_70' => 0,
-        ];
+        $distinctExamIds = [];
+        $dist = [];
+        $bucketMeta = [];
+        foreach ($gradingScheme['buckets'] as $b) {
+            $bKey = (string)$b['key'];
+            $dist[$bKey] = 0;
+            $bucketMeta[$bKey] = [
+                'key'   => $bKey,
+                'label' => (string)$b['label'],
+                'color' => (string)$b['color'],
+                'count' => 0,
+            ];
+        }
 
         $byMonth = [];
         $byExam = [];
@@ -44,26 +53,21 @@ class ResultController
 
             $totalObtained += $obtained;
             $totalMax += $max;
+            $distinctExamIds[(int)$m['exam_id']] = true;
 
             $code = (string)($m['subject_code'] ?? '');
             $dept = (string)($m['department_name'] ?: ($student['department_name'] ?? 'Academic'));
 
-            if ($pct >= 90.0) {
-                $grade = 'A+';
-                $status = 'Excellent';
-                $dist['90_100']++;
-            } elseif ($pct >= 80.0) {
-                $grade = ($pct >= 85.0) ? 'A' : 'A-';
-                $status = 'Good';
-                $dist['80_90']++;
-            } elseif ($pct >= 70.0) {
-                $grade = ($pct >= 75.0) ? 'B+' : 'B';
-                $status = 'Passed';
-                $dist['70_80']++;
-            } else {
-                $grade = 'C';
-                $status = 'Needs Review';
-                $dist['under_70']++;
+            $evaluated = PortalPolicyService::evaluateScore($pct, $gradingScheme);
+            $grade = $evaluated['grade'];
+            $status = $evaluated['status'];
+            $bucketKey = $evaluated['bucket'];
+            if (!isset($dist[$bucketKey])) {
+                $dist[$bucketKey] = 0;
+            }
+            $dist[$bucketKey]++;
+            if (isset($bucketMeta[$bucketKey])) {
+                $bucketMeta[$bucketKey]['count']++;
             }
 
             $subShort = (string)($m['subject_name'] ?? 'Assessment');
@@ -127,7 +131,8 @@ class ResultController
             ];
         }
 
-        $totalExams = count($processedMarks);
+        $totalExams = count($distinctExamIds);
+        $totalSubjectRecords = count($processedMarks);
         $overallPercentage = $totalMax > 0 ? round(($totalObtained / $totalMax) * 100, 1) : 0.0;
 
         if ($highest === null) {
@@ -177,15 +182,17 @@ class ResultController
             'headerIcon'        => '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10" /><path d="M12 20V4" /><path d="M6 20v-6" /></svg>',
             'searchPlaceholder' => 'Search exams...',
             'student'           => $student,
-            'marks'             => $pagination['items'],
-            'pagination'        => $pagination,
-            'totalExams'        => $totalExams,
-            'overallPercentage' => $overallPercentage,
-            'highestScore'      => $highest,
-            'lowestScore'       => $lowest,
-            'distribution'      => $dist,
-            'trendMonths'       => $trendMonths,
-            'termDelta'         => $termDelta,
+            'marks'               => $pagination['items'],
+            'pagination'          => $pagination,
+            'totalExams'          => $totalExams,
+            'totalSubjectRecords' => $totalSubjectRecords,
+            'overallPercentage'   => $overallPercentage,
+            'highestScore'        => $highest,
+            'lowestScore'         => $lowest,
+            'distribution'        => $dist,
+            'distributionBuckets' => array_values($bucketMeta),
+            'trendMonths'         => $trendMonths,
+            'termDelta'           => $termDelta,
         ], 'student');
     }
 }

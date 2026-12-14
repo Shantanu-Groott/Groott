@@ -74,6 +74,7 @@ $router->get('/student/curriculum/resource', [StudentCourse::class, 'downloadRes
 $router->get('/student/courses', [StudentCourse::class, 'index'], $studentGetMiddleware);
 $router->post('/student/courses/buy', [StudentCourse::class, 'buy'], $studentPostMiddleware);
 $router->post('/student/courses/lesson-status', [StudentCourse::class, 'updateLessonStatus'], $studentPostMiddleware);
+$router->post('/student/curriculum/track-time', [StudentCourse::class, 'trackTime'], $studentPostMiddleware);
 
 $router->get('/student/fees', [StudentFee::class, 'index'], $studentGetMiddleware);
 $router->post('/student/fees/pay', [StudentFee::class, 'pay'], $studentPostMiddleware);
