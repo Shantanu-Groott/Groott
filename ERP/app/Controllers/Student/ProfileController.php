@@ -180,7 +180,7 @@ class ProfileController
                 $mkPct = $mkMax > 0 ? (((float)$mk['marks_obtained'] / $mkMax) * 100.0) : 0.0;
                 if ($mkPct >= $minDistPct) {
                     $badges[] = [
-                        'id'          => 'distinction_' . (int)$mk['id'],
+                        'id'          => 'distinction_' . (int)($mk['id'] ?? $mk['exam_id'] ?? 0),
                         'title'       => ($mk['subject_name'] ?? 'Subject') . ' Distinction',
                         'category'    => $mk['subject_code'] ?? 'Assessment',
                         'description' => 'Scored ' . number_format($mkPct, 1) . '% (' . (float)$mk['marks_obtained'] . '/' . $mkMax . ') in ' . ($mk['exam_name'] ?? 'Exam') . '.',

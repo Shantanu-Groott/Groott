@@ -54,7 +54,7 @@ class Mark
     {
         $db = Database::getConnection();
         $stmt = $db->prepare("
-            SELECT m.exam_id, m.marks_obtained, m.max_marks, e.name AS exam_name, e.exam_date,
+            SELECT m.id, m.exam_id, m.marks_obtained, m.max_marks, e.name AS exam_name, e.exam_date,
                    s.name AS subject_name, s.code AS subject_code
             FROM marks m
             JOIN exams e ON m.exam_id = e.id

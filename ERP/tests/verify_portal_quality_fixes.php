@@ -385,8 +385,10 @@ ok(
     str_contains($profBefore['body'], 'Policy Attendance Star')
     && !str_contains($profBefore['body'], 'Custom Impossible Honor')
     && !str_contains($profBefore['body'], 'Track Specialist')
-    && str_contains($profBefore['body'], 'Quality Test Track A Distinction'),
-    'Profile achievement badges follow CMS portal_settings policies & normalized percentage distinction (45/50 = 90% >= 89.5%)'
+    && str_contains($profBefore['body'], 'Quality Test Track A Distinction')
+    && !str_contains($profBefore['body'], 'Undefined array key')
+    && !str_contains($profBefore['body'], 'Warning:'),
+    'Profile achievement badges follow CMS portal_settings policies & normalized percentage distinction (no PHP warnings)'
 );
 
 // Dashboard before study time: 0.0 hrs + CMS thumbnail
