@@ -112,15 +112,19 @@ $rollNo = $student['roll_no'] ?? '';
                         </div>
                     </div>
 
-                    <!-- Download Pill Button -->
-                    <button type="button" class="btn-cert-download" 
-                            onclick="openCertificateModal(<?= $cJson ?>)">
-                        <!-- Download Icon -->
-                        <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                        </svg>
-                        <span>Download</span>
-                    </button>
+                    <!-- Actions: Preview + Direct Verified PDF Download -->
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <button type="button" class="btn-cert-modal-close" style="padding: 8px 16px;"
+                                onclick="openCertificateModal(<?= $cJson ?>)">
+                            Preview &amp; QR
+                        </button>
+                        <a href="<?= htmlspecialchars($c['download_url']) ?>" class="btn-cert-download" style="text-decoration: none;">
+                            <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                            <span>Download PDF</span>
+                        </a>
+                    </div>
 
                 </div>
 
@@ -206,9 +210,10 @@ $rollNo = $student['roll_no'] ?? '';
                         <p style="font-size: 0.68rem; color: #718576; margin: 0;">Course Instructor</p>
                     </div>
 
-                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                        <span style="font-size: 0.7rem; color: #718576; font-weight: 500;">Issued on</span>
-                        <strong style="font-size: 0.8rem; color: #183324;" id="modalCertDate">—</strong>
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;">
+                        <div id="modalCertQrWrap" style="padding: 4px; background: #ffffff; border: 1px solid #d5e0d5; border-radius: 8px; line-height: 0;"></div>
+                        <span style="font-size: 0.68rem; color: #718576; font-weight: 600;">Issued: <strong style="color: #183324;" id="modalCertDate">—</strong></span>
+                        <a id="modalCertVerifyLink" href="#" target="_blank" rel="noopener" style="font-size: 0.68rem; color: #1c4b32; font-weight: 700; text-decoration: underline;">Verify Online</a>
                     </div>
 
                     <div style="text-align: right;">
@@ -225,11 +230,14 @@ $rollNo = $student['roll_no'] ?? '';
 
         <!-- Modal Footer Actions -->
         <div class="cert-modal-footer">
-            <button type="button" class="btn-cert-modal-print" onclick="window.print()">
-                <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+            <a id="modalCertDownloadLink" href="#" class="btn-cert-modal-print" style="text-decoration: none;">
+                <svg width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                 </svg>
-                <span>Print / Save as PDF</span>
+                <span>Download PDF</span>
+            </a>
+            <button type="button" class="btn-cert-modal-close" onclick="window.print()">
+                Print View
             </button>
             <button type="button" class="btn-cert-modal-close" onclick="closeCertificateModal()">
                 Close
@@ -449,6 +457,13 @@ function openCertificateModal(cert) {
     document.getElementById('modalCertInstructorLabel').textContent = cert.instructor || 'Faculty Lead';
     document.getElementById('modalCertIssuer').textContent = cert.issued_by || 'Academic Dean';
     document.getElementById('modalCertIssuerLabel').textContent = cert.issued_by || 'Authorized Signatory';
+
+    const dlLink = document.getElementById('modalCertDownloadLink');
+    if (dlLink) dlLink.href = cert.download_url || '#';
+    const verLink = document.getElementById('modalCertVerifyLink');
+    if (verLink) verLink.href = cert.verify_path || '#';
+    const qrWrap = document.getElementById('modalCertQrWrap');
+    if (qrWrap) qrWrap.innerHTML = cert.qr_svg || '';
 
     const modal = document.getElementById('certificateModal');
     if (modal) modal.style.display = 'flex';

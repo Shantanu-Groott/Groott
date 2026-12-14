@@ -578,11 +578,17 @@ if (!empty($initialLessonCode)) {
                 </div>
 
                 <!-- Attached Study Notes File Banner (when notes_file exists in DB) -->
-                <div id="ws-notes-banner" style="display: none; background: #eef6ff; border: 1px solid #cce0f5; border-radius: 12px; padding: 12px 16px; margin-bottom: 22px; align-items: center; justify-content: space-between; gap: 12px;">
+                <div id="ws-notes-banner" style="display: none; background: #eef6ff; border: 1px solid #cce0f5; border-radius: 12px; padding: 12px 16px; margin-bottom: 22px; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
                     <div style="display: flex; align-items: center; gap: 10px; font-size: 0.85rem; color: #1e3a5f; font-weight: 600;">
                         <span>📄</span>
-                        <span>Study Notes File: <strong id="ws-notes-filename"></strong></span>
+                        <span>Study Notes Resource: <strong id="ws-notes-filename"></strong></span>
                     </div>
+                    <a id="ws-notes-download" href="#" style="display: none; padding: 7px 14px; border-radius: 999px; background: #1c4b32; color: #ffffff; font-size: 0.78rem; font-weight: 700; text-decoration: none;">
+                        Download Resource
+                    </a>
+                    <span id="ws-notes-pending" style="display: none; padding: 4px 10px; border-radius: 999px; background: #fef3c7; color: #92400e; font-size: 0.74rem; font-weight: 700;">
+                        Pending Faculty Upload
+                    </span>
                 </div>
 
                 <!-- Concept Summary -->
@@ -597,10 +603,10 @@ if (!empty($initialLessonCode)) {
                     <ul id="ws-lesson-points" class="ws-points-list"></ul>
                 </div>
 
-                <!-- Terminal Command Syntax (only shown if lesson has commands) -->
+                <!-- Reference Command Guide (only shown if lesson has commands) -->
                 <div class="ws-section-card" id="ws-commands-section" style="display: none;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <h3 class="ws-section-label" style="margin-bottom: 0;">Live Command Terminal Syntax</h3>
+                        <h3 class="ws-section-label" style="margin-bottom: 0;">Reference Command Guide (Static Syntax)</h3>
                         <button type="button" id="ws-copy-btn" onclick="copyWorkspaceCommand()" style="background: var(--mint); border: 1px solid #cfe2d2; border-radius: 8px; padding: 4px 12px; font-size: 0.74rem; font-weight: 700; color: var(--forest); cursor: pointer; font-family: inherit;">
                             Copy Command
                         </button>
@@ -610,19 +616,24 @@ if (!empty($initialLessonCode)) {
                             <span style="width: 10px; height: 10px; border-radius: 50%; background: #ff5f56; display: inline-block;"></span>
                             <span style="width: 10px; height: 10px; border-radius: 50%; background: #ffbd2e; display: inline-block;"></span>
                             <span style="width: 10px; height: 10px; border-radius: 50%; background: #27c93f; display: inline-block;"></span>
-                            <span style="font-size: 0.68rem; color: #718576; margin-left: 6px;">bash — sandbox@kalavanta:~$</span>
+                            <span style="font-size: 0.68rem; color: #718576; margin-left: 6px;">reference — study syntax guide (not an interactive shell)</span>
                         </div>
                         <pre id="ws-lesson-commands" style="margin: 0; white-space: pre-wrap; word-break: break-word; line-height: 1.55;"></pre>
                     </div>
                 </div>
 
-                <!-- Hands-on Lab Exercise -->
+                <!-- Guided Learning Exercise -->
                 <div class="ws-lab-box">
-                    <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
-                        <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="#1c4b32" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
-                        </svg>
-                        <h3 style="font-size: 0.88rem; font-weight: 800; color: var(--text-dark); margin: 0;">Hands-on Lab Exercise</h3>
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="#1c4b32" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                            </svg>
+                            <h3 style="font-size: 0.88rem; font-weight: 800; color: var(--text-dark); margin: 0;">Guided Learning Exercise</h3>
+                        </div>
+                        <a id="ws-external-lab-link" href="#" target="_blank" rel="noopener" style="display: none; padding: 6px 14px; border-radius: 999px; background: #1c4b32; color: #ffffff; font-size: 0.76rem; font-weight: 700; text-decoration: none;">
+                            Launch Lab Environment &rarr;
+                        </a>
                     </div>
                     <p id="ws-lesson-lab" style="font-size: 0.88rem; color: #2b4534; line-height: 1.55; margin: 0;"></p>
                 </div>
@@ -749,10 +760,20 @@ if (!empty($initialLessonCode)) {
         document.getElementById('ws-lesson-title').textContent = lesson.title || '';
         document.getElementById('ws-lesson-summary').textContent = lesson.summary || '';
 
-        // Notes file banner
+        // Notes file banner + secure download link
         const notesBanner = document.getElementById('ws-notes-banner');
+        const notesDl = document.getElementById('ws-notes-download');
+        const notesPend = document.getElementById('ws-notes-pending');
         if (lesson.notes_file) {
             document.getElementById('ws-notes-filename').textContent = lesson.notes_file;
+            if (lesson.notes_available && lesson.notes_download_url) {
+                notesDl.href = lesson.notes_download_url;
+                notesDl.style.display = 'inline-block';
+                notesPend.style.display = 'none';
+            } else {
+                notesDl.style.display = 'none';
+                notesPend.style.display = 'inline-block';
+            }
             notesBanner.style.display = 'flex';
         } else {
             notesBanner.style.display = 'none';
@@ -783,8 +804,17 @@ if (!empty($initialLessonCode)) {
             cmdSec.style.display = 'none';
         }
 
-        // Lab instructions
-        document.getElementById('ws-lesson-lab').textContent = lesson.lab_instructions || 'Review the lecture material and complete the hands-on exercise.';
+        // Lab instructions & external lab URL (if configured)
+        document.getElementById('ws-lesson-lab').textContent = lesson.lab_instructions || 'Review the lecture material and complete the guided learning exercise.';
+        const extLabLink = document.getElementById('ws-external-lab-link');
+        if (extLabLink) {
+            if (lesson.has_virtual_lab && lesson.lab_url) {
+                extLabLink.href = lesson.lab_url;
+                extLabLink.style.display = 'inline-block';
+            } else {
+                extLabLink.style.display = 'none';
+            }
+        }
 
         // Completion button state
         const isDone = (lesson.status === 'completed');

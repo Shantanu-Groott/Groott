@@ -191,17 +191,26 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                                 <?= $prog ?>%
                             </span>
 
-                            <!-- Action Button: Enrolled opens modules, Unenrolled enrolls into database -->
+                            <!-- Action Button: Enrolled opens modules, Unenrolled checks verified fee approval -->
+                            <?php $feeStatus = (string)($t['fee_approval_status'] ?? 'payment_required'); ?>
                             <?php if ($isEnrolled): ?>
                                 <button type="button" class="action-pill-btn btn-continue" onclick="showModulesView('<?= htmlspecialchars($code) ?>')">
                                     <span>Continue</span>
                                     <span style="font-size: 0.95rem;">&rarr;</span>
                                 </button>
-                            <?php else: ?>
+                            <?php elseif ($feeStatus === 'verified'): ?>
                                 <button type="button" class="action-pill-btn btn-view" id="enroll-btn-<?= htmlspecialchars($code) ?>" onclick="enrollCourse('<?= htmlspecialchars($code) ?>', this)">
-                                    <span>Enroll Now</span>
+                                    <span>Activate Course</span>
                                     <span style="font-size: 0.95rem;">+</span>
                                 </button>
+                            <?php elseif ($feeStatus === 'pending_verification'): ?>
+                                <a href="/student/fees" class="action-pill-btn btn-view" style="text-decoration: none; background: #fef3c7; color: #92400e; border: 1px solid #fde68a;">
+                                    <span>Fee Pending Approval</span>
+                                </a>
+                            <?php else: ?>
+                                <a href="/student/fees" class="action-pill-btn btn-view" style="text-decoration: none; background: #f8fafc; color: #475569; border: 1px solid #cbd5e1;">
+                                    <span>Pay Fee to Enroll &rarr;</span>
+                                </a>
                             <?php endif; ?>
 
                         </div>
@@ -345,7 +354,7 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                 <div style="margin-bottom: 20px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                         <h4 style="font-size: 0.84rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #435b4b; margin: 0;">
-                            Live Command Terminal Syntax
+                            Reference Command Guide
                         </h4>
                         <button type="button" onclick="copyLessonCommand()" id="lm-copy-btn" 
                                 style="background: #eaf1eb; border: 1px solid #d4e2d6; border-radius: 6px; padding: 3px 10px; font-size: 0.72rem; font-weight: 700; color: #1c4b32; cursor: pointer; font-family: inherit;">
@@ -370,7 +379,7 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                             <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
                         </svg>
                         <h4 style="font-size: 0.86rem; font-weight: 700; color: #183324; margin: 0;">
-                            Hands-on Lab Exercise
+                            Guided Learning Exercise
                         </h4>
                     </div>
                     <p id="lm-active-lesson-lab" style="font-size: 0.82rem; color: #2c4735; margin: 0; line-height: 1.5;">
@@ -378,14 +387,14 @@ $overallOffset = round($overallCirc * (1 - ($overallProg / 100)), 1);
                     </p>
                 </div>
 
-                <!-- Actions: Launch Virtual Lab & Mark Complete -->
+                <!-- Actions: Open Learning Exercise & Mark Complete -->
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 14px; padding-top: 14px; border-top: 1px solid #edf2ed;">
-                    <button type="button" onclick="launchVirtualLabDemo()" style="padding: 10px 20px; border-radius: 10px; background: #2d6a4f; color: #ffffff; border: none; font-weight: 700; font-size: 0.84rem; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font-family: inherit; box-shadow: 0 2px 6px rgba(45,106,79,0.25);">
+                    <button type="button" onclick="openLearningExercise()" style="padding: 10px 20px; border-radius: 10px; background: #2d6a4f; color: #ffffff; border: none; font-weight: 700; font-size: 0.84rem; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; font-family: inherit; box-shadow: 0 2px 6px rgba(45,106,79,0.25);">
                         <svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
                             <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
-                        <span>Open Full Lesson Workspace</span>
+                        <span>Open Learning Exercise</span>
                     </button>
 
                     <button type="button" id="lm-complete-toggle-btn" onclick="toggleLessonComplete()" style="padding: 10px 18px; border-radius: 10px; background: #eaf1eb; color: #1c4b32; border: 1px solid #d4e2d6; font-weight: 600; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-family: inherit;">
@@ -869,6 +878,10 @@ function enrollCourse(courseCode, btn) {
     .then(data => {
         if (!data.success) {
             alert(data.message || 'Unable to enroll right now.');
+            if (data.requires_payment && data.redirect) {
+                window.location.href = data.redirect;
+                return;
+            }
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = origHtml;
@@ -969,7 +982,7 @@ function toggleLessonComplete() {
     });
 }
 
-function launchVirtualLabDemo() {
+function openLearningExercise() {
     if (!currentModalCourse || !currentModalModule) return;
     const lessons = currentModalModule.lessons || [];
     const lesson = lessons[currentModalLessonIdx];

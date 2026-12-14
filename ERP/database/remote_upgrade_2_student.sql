@@ -284,11 +284,25 @@ SET @sql = IF(@has_content > 0,
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- 10b. Add fee-linked subject approval columns (`fees.subject_id`, `student_enrollments.verified_fee_id`)
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fees' AND COLUMN_NAME='subject_id')=0, 'ALTER TABLE `fees` ADD COLUMN `subject_id` INT UNSIGNED NULL AFTER `student_id`', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fees' AND INDEX_NAME='idx_fees_student_subject')=0, 'ALTER TABLE `fees` ADD INDEX `idx_fees_student_subject` (`student_id`, `subject_id`)', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='fees' AND COLUMN_NAME='subject_id' AND REFERENCED_TABLE_NAME='subjects')=0, 'ALTER TABLE `fees` ADD CONSTRAINT `fk_fees_subject` FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='student_enrollments' AND COLUMN_NAME='verified_fee_id')=0, 'ALTER TABLE `student_enrollments` ADD COLUMN `verified_fee_id` INT UNSIGNED NULL AFTER `subject_id`', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='student_enrollments' AND COLUMN_NAME='verified_fee_id' AND REFERENCED_TABLE_NAME='fees')=0, 'ALTER TABLE `student_enrollments` ADD CONSTRAINT `fk_se_verified_fee` FOREIGN KEY (`verified_fee_id`) REFERENCES `fees`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 -- 11. Record applied migrations in schema_migrations
 INSERT IGNORE INTO `schema_migrations` (`migration`, `batch`, `checksum`) VALUES
   ('2026_12_11_000001_baseline_student_schema.php', 1, '5646ec418572619228470c0f119c368301a0a4ffe93a922f2bcda28eae82d20c'),
   ('2026_12_11_000002_reconcile_student_drift_and_collations.php', 1, 'd1c0099ce57ea4b81cc5c0d373e85b28cccd1d5c769829931c059fdd364e697f'),
   ('2026_12_11_000003_cross_db_uids_snapshots_and_indexes.php', 1, '3e51e11ea35a03e0d5c9d565ec2efbc855c353755c415f1f293f685414067ff9'),
-  ('2026_12_11_000004_backfill_cross_db_uids_and_snapshots.php', 1, '30ca308f4c57e445723a5cef55bf91a20ac2fa8562894267e1fe7a81d1918243');
+  ('2026_12_11_000004_backfill_cross_db_uids_and_snapshots.php', 1, '30ca308f4c57e445723a5cef55bf91a20ac2fa8562894267e1fe7a81d1918243'),
+  ('2026_12_14_000001_add_fee_subject_link_and_enrollment_approval.php', 1, '8b383be065f15541f0b39d738ec190318030e9399ac47da55a4f08d4c9861998');
 
 SET FOREIGN_KEY_CHECKS = 1;

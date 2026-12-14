@@ -28,6 +28,9 @@ $router->get('/', function ($req, $res) {
     }
 });
 
+$router->get('/verify-certificate', [StudentCertificate::class, 'verifyPublic']);
+$router->get('/verify-certificate/{code}', [StudentCertificate::class, 'verifyPublic']);
+
 $router->get('/login', [AuthController::class, 'showLogin']);
 $router->post('/login', [AuthController::class, 'login'], [CsrfMiddleware::class]);
 $router->post('/logout', [AuthController::class, 'logout'], [CsrfMiddleware::class]);
@@ -67,6 +70,7 @@ $router->post('/student/online-exams/submit', [StudentOnlineExam::class, 'submit
 
 $router->get('/student/curriculum', [StudentCourse::class, 'index'], $studentGetMiddleware);
 $router->get('/student/curriculum/module', [StudentCourse::class, 'module'], $studentGetMiddleware);
+$router->get('/student/curriculum/resource', [StudentCourse::class, 'downloadResource'], $studentGetMiddleware);
 $router->get('/student/courses', [StudentCourse::class, 'index'], $studentGetMiddleware);
 $router->post('/student/courses/buy', [StudentCourse::class, 'buy'], $studentPostMiddleware);
 $router->post('/student/courses/lesson-status', [StudentCourse::class, 'updateLessonStatus'], $studentPostMiddleware);
@@ -76,6 +80,7 @@ $router->post('/student/fees/pay', [StudentFee::class, 'pay'], $studentPostMiddl
 
 $router->get('/student/notices', [StudentNotice::class, 'index'], $studentGetMiddleware);
 $router->get('/student/certificate', [StudentCertificate::class, 'index'], $studentGetMiddleware);
+$router->get('/student/certificate/download', [StudentCertificate::class, 'download'], $studentGetMiddleware);
 
 $router->get('/student/openings', [StudentCareer::class, 'openings'], $studentGetMiddleware);
 $router->post('/student/openings/apply', [StudentCareer::class, 'applyOpening'], $studentPostMiddleware);

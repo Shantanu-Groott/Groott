@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS `student_enrollments` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `student_id` INT UNSIGNED NOT NULL,
   `subject_id` INT UNSIGNED NOT NULL,
+  `verified_fee_id` INT UNSIGNED NULL,
   `content_uid` CHAR(36) NULL,
   `course_title_snapshot` VARCHAR(180) NULL,
   `status` ENUM('enrolled', 'completed', 'dropped') NOT NULL DEFAULT 'enrolled',
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS `student_enrollments` (
   `enrolled_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`verified_fee_id`) REFERENCES `fees`(`id`) ON DELETE SET NULL,
   UNIQUE KEY `uniq_student_subject` (`student_id`, `subject_id`),
   INDEX `idx_se_student_status` (`student_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -162,6 +164,7 @@ CREATE TABLE IF NOT EXISTS `attendance` (
   `remarks` VARCHAR(150) NULL,
   FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE CASCADE,
+  FOREIGN KEY (`verified_fee_id`) REFERENCES `fees`(`id`) ON DELETE SET NULL,
   INDEX `idx_attendance_student_subj_date` (`student_id`, `subject_id`, `date`),
   INDEX `idx_attendance_student_date` (`student_id`, `date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -254,12 +257,15 @@ CREATE TABLE IF NOT EXISTS `online_exam_attempts` (
 CREATE TABLE IF NOT EXISTS `fees` (
   `id` INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   `student_id` INT UNSIGNED NOT NULL,
+  `subject_id` INT UNSIGNED NULL,
   `title` VARCHAR(120) NOT NULL,
   `amount` DECIMAL(10,2) NOT NULL,
   `due_date` DATE NOT NULL,
   `status` ENUM('unpaid', 'partial', 'paid') NOT NULL DEFAULT 'unpaid',
   FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
-  INDEX `idx_fees_student_status_due` (`student_id`, `status`, `due_date`)
+  FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE SET NULL,
+  INDEX `idx_fees_student_status_due` (`student_id`, `status`, `due_date`),
+  INDEX `idx_fees_student_subject` (`student_id`, `subject_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `fee_payments` (

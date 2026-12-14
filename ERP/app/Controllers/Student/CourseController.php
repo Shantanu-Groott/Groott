@@ -8,10 +8,12 @@ use App\Core\Database;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Core\Validator;
 use App\Core\View;
 use App\Models\ContentCatalog;
 use App\Models\Student;
 use App\Services\AuditService;
+use App\Services\Logger;
 
 class CourseController
 {
@@ -171,6 +173,8 @@ class CourseController
         }
         $enrolledCourses = array_keys($enrollMap);
 
+        $studentFeeRows = $this->loadStudentFeeSummaries($db, $studentId);
+
         // Sort enrolled courses first, then by curriculum presence, then code
         usort($subjects, static function (array $a, array $b) use ($enrollMap, $cmsCurricula): int {
             $ca = strtoupper((string)$a['code']);
@@ -254,24 +258,29 @@ class CourseController
                 ? mb_strimwidth((string)$cmsItem['description'], 0, 95, '...')
                 : ($s['department_name'] . ' · ' . (int)$s['credits'] . ' Credits');
 
+            $trackName = $cmsItem ? (string)$cmsItem['title'] : (string)$s['name'];
+            $feeApproval = $this->findMatchingFeeApproval($studentFeeRows, (int)$s['id'], $c, $trackName);
+
             $trackItem = [
-                'subject_id'       => (int)$s['id'],
-                'code'             => $c,
-                'name'             => $cmsItem ? (string)$cmsItem['title'] : (string)$s['name'],
-                'subtitle'         => $subtitle,
-                'description'      => $cmsItem['description'] ?? $subtitle,
-                'progress'         => $computedProg,
-                'display_progress' => $computedProg,
-                'status'           => $courseStatus,
-                'icon'             => $this->iconForCourse($c),
-                'price'            => 'Included',
-                'is_enrolled'      => $isCurEnrolled,
-                'is_cms'           => (bool)$cmsItem,
-                'department_name'  => $s['department_name'] ?? 'Academic',
-                'credits'          => (int)($s['credits'] ?? 3),
-                'instructor_name'  => ($cmsItem['instructor_name'] ?? '') ?: ($s['instructor_name'] ?? 'Faculty Lead'),
-                'instructor_title' => ($cmsItem['instructor_title'] ?? '') ?: ($s['instructor_title'] ?? 'Instructor'),
-                'modules'          => $modules,
+                'subject_id'          => (int)$s['id'],
+                'code'                => $c,
+                'name'                => $trackName,
+                'subtitle'            => $subtitle,
+                'description'         => $cmsItem['description'] ?? $subtitle,
+                'progress'            => $computedProg,
+                'display_progress'    => $computedProg,
+                'status'              => $courseStatus,
+                'icon'                => $this->iconForCourse($c),
+                'price'               => 'Included',
+                'is_enrolled'         => $isCurEnrolled,
+                'fee_approval_status' => $isCurEnrolled ? 'enrolled' : $feeApproval['status'],
+                'verified_fee_id'     => $feeApproval['fee_id'],
+                'is_cms'              => (bool)$cmsItem,
+                'department_name'     => $s['department_name'] ?? 'Academic',
+                'credits'             => (int)($s['credits'] ?? 3),
+                'instructor_name'     => ($cmsItem['instructor_name'] ?? '') ?: ($s['instructor_name'] ?? 'Faculty Lead'),
+                'instructor_title'    => ($cmsItem['instructor_title'] ?? '') ?: ($s['instructor_title'] ?? 'Instructor'),
+                'modules'             => $modules,
             ];
             $allTracks[] = $trackItem;
             $tracksByCode[$c] = $trackItem;
@@ -303,11 +312,14 @@ class CourseController
         if (!$student) {
             return;
         }
+        $studentId = (int)$student['id'];
         $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
         $codeToBuy = strtoupper(trim((string)$request->input('code', $request->input('track', ''))));
         $cmsCurricula = ContentCatalog::getCurriculaByCode();
         $cmsItem = $cmsCurricula[$codeToBuy] ?? null;
+        $acceptsJson = str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')
+            || strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest';
 
         $db = Database::getConnection();
         $db->beginTransaction();
@@ -321,21 +333,112 @@ class CourseController
                 $response->json(['success' => false, 'message' => 'Course not found.'], 404);
                 return;
             }
+            $subjectId = (int)$subject['id'];
+            $courseDisplayName = (string)($cmsItem['title'] ?? $subject['name']);
 
+            // If already actively enrolled, return idempotent success without requiring another payment
+            $existingStmt = $db->prepare("
+                SELECT id, status, verified_fee_id FROM student_enrollments
+                WHERE student_id = :sid AND subject_id = :subid
+                LIMIT 1 FOR UPDATE
+            ");
+            $existingStmt->execute(['sid' => $studentId, 'subid' => $subjectId]);
+            $existingEnroll = $existingStmt->fetch();
+            if ($existingEnroll && in_array($existingEnroll['status'], ['enrolled', 'completed'], true)) {
+                $db->commit();
+                if ($acceptsJson) {
+                    $response->json(['success' => true, 'message' => "Already enrolled in {$courseDisplayName}.", 'code' => $subject['code']]);
+                } else {
+                    $response->redirect('/student/curriculum?course=' . urlencode($codeToBuy));
+                }
+                return;
+            }
+
+            // Enforce approved enrollment policy: require verified full fee payment for this course
+            $feeLockStmt = $db->prepare("
+                SELECT id, subject_id, title, amount, status
+                FROM fees
+                WHERE student_id = :sid
+                ORDER BY id ASC
+                FOR UPDATE
+            ");
+            $feeLockStmt->execute(['sid' => $studentId]);
+            $rawFees = $feeLockStmt->fetchAll();
+
+            $feeRows = [];
+            if (!empty($rawFees)) {
+                $feeIds = array_map(static fn(array $r): int => (int)$r['id'], $rawFees);
+                $ph = implode(',', array_fill(0, count($feeIds), '?'));
+                $payStmt = $db->prepare("
+                    SELECT fee_id,
+                           COALESCE(SUM(CASE WHEN status = 'verified' THEN amount ELSE 0 END), 0) AS verified_paid,
+                           COALESCE(SUM(CASE WHEN status = 'pending_verification' THEN amount ELSE 0 END), 0) AS pending_paid
+                    FROM fee_payments
+                    WHERE fee_id IN ({$ph})
+                    GROUP BY fee_id
+                ");
+                $payStmt->execute($feeIds);
+                $payMap = [];
+                foreach ($payStmt->fetchAll() as $pm) {
+                    $payMap[(int)$pm['fee_id']] = $pm;
+                }
+                foreach ($rawFees as $rf) {
+                    $fid = (int)$rf['id'];
+                    $rf['verified_paid'] = (float)($payMap[$fid]['verified_paid'] ?? 0);
+                    $rf['pending_paid']  = (float)($payMap[$fid]['pending_paid'] ?? 0);
+                    $feeRows[] = $rf;
+                }
+            }
+
+            $approval = $this->findMatchingFeeApproval($feeRows, $subjectId, (string)$subject['code'], $courseDisplayName);
+            if ($approval['status'] !== 'verified' || empty($approval['fee_id'])) {
+                $db->rollBack();
+                $denyMsg = $approval['status'] === 'pending_verification'
+                    ? "Your fee payment for {$courseDisplayName} ({$subject['code']}) is still pending Accounts verification. Enrollment unlocks after approval."
+                    : "Enrollment in {$courseDisplayName} ({$subject['code']}) requires a verified paid course fee invoice. Please submit payment on the Fees page first.";
+
+                Logger::security('course.enroll_denied_unpaid', [
+                    'student_id' => $studentId,
+                    'course_code' => $codeToBuy,
+                    'approval_status' => $approval['status'],
+                ]);
+                AuditService::log($userId, 'course.enroll_denied', 'subject', $subjectId, [
+                    'code' => $subject['code'],
+                    'reason' => $approval['status'],
+                ]);
+
+                if ($acceptsJson) {
+                    $response->json([
+                        'success'          => false,
+                        'requires_payment' => true,
+                        'approval_status'  => $approval['status'],
+                        'redirect'         => '/student/fees',
+                        'message'          => $denyMsg,
+                    ], 402);
+                } else {
+                    Session::flash('error', $denyMsg);
+                    $response->redirect('/student/fees');
+                }
+                return;
+            }
+
+            $verifiedFeeId = (int)$approval['fee_id'];
             $ins = $db->prepare("
-                INSERT INTO student_enrollments (student_id, subject_id, content_uid, course_title_snapshot, status, progress_pct, last_accessed_at)
-                VALUES (:sid, :subid, :cuid, :tsnap, 'enrolled', 0, UTC_TIMESTAMP())
+                INSERT INTO student_enrollments (student_id, subject_id, verified_fee_id, content_uid, course_title_snapshot, status, progress_pct, last_accessed_at)
+                VALUES (:sid, :subid, :fid, :cuid, :tsnap, 'enrolled', 0, UTC_TIMESTAMP())
                 ON DUPLICATE KEY UPDATE
                     status = IF(status = 'dropped', 'enrolled', status),
+                    verified_fee_id = COALESCE(VALUES(verified_fee_id), verified_fee_id),
                     content_uid = COALESCE(:cuid2, content_uid),
                     course_title_snapshot = COALESCE(:tsnap2, course_title_snapshot),
                     last_accessed_at = UTC_TIMESTAMP()
             ");
-            $titleSnap = mb_substr((string)($cmsItem['title'] ?? $subject['name']), 0, 180);
+            $titleSnap = mb_substr($courseDisplayName, 0, 180);
             $cUid = $cmsItem['external_uid'] ?? null;
             $ins->execute([
-                'sid'    => (int)$student['id'],
-                'subid'  => (int)$subject['id'],
+                'sid'    => $studentId,
+                'subid'  => $subjectId,
+                'fid'    => $verifiedFeeId,
                 'cuid'   => $cUid,
                 'tsnap'  => $titleSnap,
                 'cuid2'  => $cUid,
@@ -346,11 +449,15 @@ class CourseController
             if ($db->inTransaction()) {
                 $db->rollBack();
             }
+            Logger::error('course.enroll_failed', ['student_id' => $studentId, 'code' => $codeToBuy, 'error' => $e->getMessage()]);
             $response->json(['success' => false, 'message' => 'Unable to enroll cleanly right now.'], 500);
             return;
         }
 
-        AuditService::log($userId, 'course.enrolled', 'subject', (int)$subject['id'], ['code' => $subject['code']]);
+        AuditService::log($userId, 'course.enrolled', 'subject', $subjectId, [
+            'code' => $subject['code'],
+            'verified_fee_id' => $verifiedFeeId,
+        ]);
 
         $acceptsJson = str_contains($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json')
                     || strtolower($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'xmlhttprequest';
@@ -504,23 +611,37 @@ class CourseController
                     $shortCode = $modNum . '.' . ($lIdx + 1);
                 }
 
+                $rawNotesFile = trim((string)($l['notes_file'] ?? ''));
+                $resolvedNotePath = $rawNotesFile !== '' ? self::resolveLessonResourcePath($rawNotesFile) : null;
+                $notesAvailable = ($resolvedNotePath !== null);
+                $courseCodeUpper = strtoupper(trim((string)($cmsCurriculum['code'] ?? '')));
+                $labUrl = Validator::safeHttpUrl((string)($l['lab_url'] ?? ''));
+
                 $modLessons[] = [
-                    'code'             => (string)$l['id'],
-                    'display_code'     => $shortCode,
-                    'title'            => (string)$l['title'],
-                    'status'           => 'not_started',
-                    'duration'         => (string)($l['duration'] ?: '2 hours'),
-                    'notes_file'       => $l['notes_file'] ?? '',
-                    'summary'          => (string)($m['description'] ?: 'Structured lecture session from ' . $m['title'] . '.'),
-                    'key_points'       => array_values(array_filter([
+                    'code'               => (string)$l['id'],
+                    'display_code'       => $shortCode,
+                    'title'              => (string)$l['title'],
+                    'status'             => 'not_started',
+                    'duration'           => (string)($l['duration'] ?: '2 hours'),
+                    'notes_file'         => $rawNotesFile !== '' ? basename($rawNotesFile) : '',
+                    'notes_available'    => $notesAvailable,
+                    'notes_download_url' => $notesAvailable
+                        ? ('/student/curriculum/resource?course=' . rawurlencode($courseCodeUpper) . '&lesson=' . rawurlencode((string)$l['id']))
+                        : '',
+                    'has_virtual_lab'    => ($labUrl !== null),
+                    'lab_url'            => $labUrl ?? '',
+                    'summary'            => (string)($m['description'] ?: 'Structured lecture session from ' . $m['title'] . '.'),
+                    'key_points'         => array_values(array_filter([
                         !empty($m['subtitle']) ? 'Schedule: ' . $m['subtitle'] : '',
                         !empty($cmsCurriculum['batch_timing']) ? 'Format: ' . $cmsCurriculum['batch_timing'] : '',
-                        !empty($l['notes_file']) ? 'Attached study notes: ' . $l['notes_file'] : 'Complete the session reading and hands-on lab check.',
+                        $rawNotesFile !== ''
+                            ? ($notesAvailable ? 'Study notes attached: ' . basename($rawNotesFile) : 'Study notes listed (pending upload): ' . basename($rawNotesFile))
+                            : 'Complete the session reading and guided exercise check.',
                     ])),
-                    'commands'         => '',
-                    'lab_instructions' => !empty($assigns[$idx]['instructions'])
+                    'commands'           => (string)($l['commands'] ?? ''),
+                    'lab_instructions'   => !empty($assigns[$idx]['instructions'])
                         ? $assigns[$idx]['title'] . ': ' . $assigns[$idx]['instructions']
-                        : 'Complete the practical exercises covered in this lecture.',
+                        : 'Complete the guided learning exercises covered in this lecture.',
                 ];
             }
 
@@ -565,5 +686,194 @@ class CourseController
         if (str_contains($u, '303')) return 'key';
         if (str_contains($u, '304')) return 'forensics';
         return 'shield';
+    }
+
+    /**
+     * Serve lesson study notes securely (`GET /student/curriculum/resource?course=...&lesson=...`).
+     * Enforces active course enrollment and restricts file lookup strictly to `storage/resources/lessons`.
+     */
+    public function downloadResource(Request $request, Response $response): void
+    {
+        $student = Student::requireCurrent($response);
+        if (!$student) {
+            return;
+        }
+        $studentId = (int)$student['id'];
+        $userId = (int)($student['user_id'] ?? Session::get('user_id'));
+
+        $courseCode = strtoupper(trim((string)$request->input('course', '')));
+        $lessonCode = trim((string)$request->input('lesson', ''));
+        if ($courseCode === '' || $lessonCode === '') {
+            $response->setStatusCode(400);
+            echo 'Missing course or lesson parameter.';
+            return;
+        }
+
+        $db = Database::getConnection();
+        $enrStmt = $db->prepare("
+            SELECT se.id FROM student_enrollments se
+            JOIN subjects s ON s.id = se.subject_id
+            WHERE se.student_id = :sid AND UPPER(s.code) = :code AND se.status != 'dropped'
+            LIMIT 1
+        ");
+        $enrStmt->execute(['sid' => $studentId, 'code' => $courseCode]);
+        if (!$enrStmt->fetch()) {
+            Logger::security('curriculum.resource_denied_unenrolled', [
+                'student_id' => $studentId,
+                'course_code' => $courseCode,
+                'lesson_code' => $lessonCode,
+            ]);
+            $response->setStatusCode(403);
+            View::render('errors.403', [
+                'title'   => 'Enrollment Required',
+                'message' => 'You must be enrolled in this course to download lesson resources.',
+            ]);
+            return;
+        }
+
+        $cmsCurricula = ContentCatalog::getCurriculaByCode();
+        $cmsCourse = $cmsCurricula[$courseCode] ?? null;
+        $notesFile = '';
+        if ($cmsCourse) {
+            foreach (($cmsCourse['modules'] ?? []) as $mod) {
+                foreach (($mod['lessons'] ?? []) as $l) {
+                    if ((string)$l['id'] === $lessonCode) {
+                        $notesFile = trim((string)($l['notes_file'] ?? ''));
+                        break 2;
+                    }
+                }
+            }
+        }
+
+        if ($notesFile === '') {
+            $response->setStatusCode(404);
+            View::render('errors.404', ['title' => 'Lesson Resource Not Found']);
+            return;
+        }
+
+        $resolved = self::resolveLessonResourcePath($notesFile);
+        if ($resolved === null || !is_file($resolved)) {
+            Logger::warning('curriculum.resource_file_missing', [
+                'course_code' => $courseCode,
+                'lesson_code' => $lessonCode,
+                'notes_file'  => basename($notesFile),
+            ]);
+            $response->setStatusCode(404);
+            View::render('errors.404', ['title' => 'Resource File Not Uploaded Yet']);
+            return;
+        }
+
+        $safeDownloadName = preg_replace('/[^A-Za-z0-9._-]/', '_', basename($notesFile)) ?: 'study-notes';
+        $mime = 'application/octet-stream';
+        if (function_exists('finfo_open')) {
+            $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+            if ($finfo !== false) {
+                $detected = @finfo_file($finfo, $resolved);
+                @finfo_close($finfo);
+                if (is_string($detected) && in_array(strtolower($detected), [
+                    'application/pdf', 'text/plain', 'text/markdown', 'text/csv',
+                    'application/zip', 'image/png', 'image/jpeg', 'image/webp',
+                ], true)) {
+                    $mime = strtolower($detected);
+                }
+            }
+        }
+
+        AuditService::log($userId, 'lesson.resource_downloaded', 'curriculum_lesson', null, [
+            'course_code' => $courseCode,
+            'lesson_code' => $lessonCode,
+            'file'        => $safeDownloadName,
+        ]);
+
+        if (!headers_sent()) {
+            header('Content-Type: ' . $mime);
+            header('Content-Disposition: attachment; filename="' . $safeDownloadName . '"');
+            header('Content-Length: ' . (string)filesize($resolved));
+            header('X-Content-Type-Options: nosniff');
+            header('Cache-Control: private, no-store, max-age=0');
+        }
+        readfile($resolved);
+    }
+
+    public static function resolveLessonResourcePath(string $notesFile): ?string
+    {
+        $baseDir = ROOT_PATH . DIRECTORY_SEPARATOR . 'storage' . DIRECTORY_SEPARATOR . 'resources' . DIRECTORY_SEPARATOR . 'lessons';
+        $realBase = realpath($baseDir);
+        if ($realBase === false || !is_dir($realBase)) {
+            return null;
+        }
+
+        $safeName = basename(str_replace('\\', '/', trim($notesFile)));
+        if ($safeName === '' || $safeName === '.' || $safeName === '..' || str_contains($safeName, "\0")) {
+            return null;
+        }
+
+        $candidate = $realBase . DIRECTORY_SEPARATOR . $safeName;
+        $realCandidate = realpath($candidate);
+        if ($realCandidate === false || !is_file($realCandidate)) {
+            return null;
+        }
+
+        $prefix = rtrim($realBase, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (!str_starts_with($realCandidate, $prefix)) {
+            return null;
+        }
+        return $realCandidate;
+    }
+
+    private function loadStudentFeeSummaries(\PDO $db, int $studentId): array
+    {
+        $stmt = $db->prepare("
+            SELECT f.id, f.subject_id, f.title, f.amount, f.status,
+                   COALESCE(SUM(CASE WHEN fp.status = 'verified' THEN fp.amount ELSE 0 END), 0) AS verified_paid,
+                   COALESCE(SUM(CASE WHEN fp.status = 'pending_verification' THEN fp.amount ELSE 0 END), 0) AS pending_paid
+            FROM fees f
+            LEFT JOIN fee_payments fp ON fp.fee_id = f.id
+            WHERE f.student_id = :sid
+            GROUP BY f.id
+            ORDER BY f.id ASC
+        ");
+        $stmt->execute(['sid' => $studentId]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Evaluate whether a student has verified payment clearance for a specific course.
+     * Returns ['status' => 'verified'|'pending_verification'|'payment_required', 'fee_id' => ?int].
+     */
+    private function findMatchingFeeApproval(array $feeRows, int $subjectId, string $code, string $name): array
+    {
+        $codeLower = strtolower(trim($code));
+        $nameLower = strtolower(trim($name));
+        $pendingFeeId = null;
+
+        foreach ($feeRows as $f) {
+            $fSubId = isset($f['subject_id']) && $f['subject_id'] !== null ? (int)$f['subject_id'] : 0;
+            $titleLower = strtolower((string)($f['title'] ?? ''));
+            $matchesCourse = ($fSubId === $subjectId)
+                || ($fSubId === 0 && $codeLower !== '' && str_contains($titleLower, $codeLower))
+                || ($fSubId === 0 && mb_strlen($nameLower) >= 4 && str_contains($titleLower, $nameLower));
+
+            if (!$matchesCourse) {
+                continue;
+            }
+
+            $amount = (float)($f['amount'] ?? 0);
+            $verifiedPaid = (float)($f['verified_paid'] ?? 0);
+            $pendingPaid = (float)($f['pending_paid'] ?? 0);
+
+            if (($f['status'] ?? '') === 'paid' && ($verifiedPaid + 0.01) >= $amount && $amount > 0) {
+                return ['status' => 'verified', 'fee_id' => (int)$f['id']];
+            }
+            if ($pendingPaid > 0 && $pendingFeeId === null) {
+                $pendingFeeId = (int)$f['id'];
+            }
+        }
+
+        if ($pendingFeeId !== null) {
+            return ['status' => 'pending_verification', 'fee_id' => $pendingFeeId];
+        }
+
+        return ['status' => 'payment_required', 'fee_id' => null];
     }
 }
