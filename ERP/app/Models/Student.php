@@ -167,6 +167,7 @@ class Student
             $label = $db->query('SELECT label FROM academic_years WHERE is_current = 1 ORDER BY id DESC LIMIT 1')->fetchColumn();
             return $label ? (string)$label : '—';
         } catch (\Throwable $e) {
+            \App\Services\Logger::error('student.academic_year_lookup_failed', ['error' => $e->getMessage()]);
             return '—';
         }
     }
@@ -176,7 +177,8 @@ class Student
         try {
             $db = Database::getConnection();
             return (int)$db->query("SELECT COUNT(*) FROM students")->fetchColumn();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            \App\Services\Logger::error('student.count_failed', ['error' => $e->getMessage()]);
             return 0;
         }
     }

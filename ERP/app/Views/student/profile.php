@@ -291,18 +291,44 @@ $avatarLetter = strtoupper(substr((string)$fullName, 0, 1));
     <div style="background: #ffffff; border: 1px solid #e5ece6; border-radius: 22px; padding: 24px 28px; box-shadow: 0 2px 10px rgba(0,0,0,0.02);">
         
         <!-- Header -->
+        <?php
+            $streams = $activityData['streams'] ?? [
+                'learning'   => (int)($stats['total_contributions'] ?? 0),
+                'attendance' => 0,
+                'marks'      => 0,
+                'audit'      => 0,
+            ];
+        ?>
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
             <div>
                 <h3 style="font-size: 1.05rem; font-weight: 700; color: #183324; margin: 0 0 3px 0;">
-                    Learning & Practical Lab Activity
+                    Learning &amp; Activity Stream
                 </h3>
-                <p id="calendar-activity-summary" style="font-size: 0.8rem; color: #627467; margin: 0;">
-                    <?= htmlspecialchars($stats['total_contributions']) ?> contributions & sandbox sessions across the past 52 weeks
+                <p id="calendar-activity-summary" style="font-size: 0.8rem; color: #627467; margin: 0 0 8px 0;">
+                    <?= (int)$streams['learning'] ?> learning activities across the past 52 weeks
                 </p>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 0.72rem; font-weight: 700;">
+                    <span style="padding: 3px 9px; border-radius: 999px; background: #eaf5ee; color: #1c4b32;">Learning: <?= (int)$streams['learning'] ?></span>
+                    <span style="padding: 3px 9px; border-radius: 999px; background: #e0f2fe; color: #0369a1;">Attendance: <?= (int)$streams['attendance'] ?></span>
+                    <span style="padding: 3px 9px; border-radius: 999px; background: #fef3c7; color: #92400e;">Exam Marks: <?= (int)$streams['marks'] ?></span>
+                    <span style="padding: 3px 9px; border-radius: 999px; background: #f1f5f9; color: #475569;">Audit Events: <?= (int)$streams['audit'] ?></span>
+                </div>
             </div>
 
-            <!-- Month & Year Filter Dropdowns -->
+            <!-- Activity Type, Month & Year Filter Dropdowns -->
             <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+
+                <!-- Activity Stream Filter -->
+                <div style="display: flex; align-items: center; gap: 6px;">
+                    <label for="filter-activity-type" style="font-size: 0.76rem; font-weight: 700; color: #526757;">Stream:</label>
+                    <select id="filter-activity-type" onchange="filterActivityCalendar()"
+                            style="background: #ffffff; border: 1px solid #d4e2d6; border-radius: 999px; padding: 5px 14px; font-size: 0.78rem; font-weight: 600; color: #183324; cursor: pointer; font-family: inherit; outline: none; box-shadow: 0 1px 3px rgba(0,0,0,0.03);">
+                        <option value="learning" selected>Learning Activity</option>
+                        <option value="attendance">Class Attendance</option>
+                        <option value="marks">Evaluated Marks</option>
+                        <option value="audit">Account Audit Events</option>
+                    </select>
+                </div>
                 
                 <!-- Month Filter Dropdown -->
                 <div style="display: flex; align-items: center; gap: 6px;">
@@ -388,13 +414,18 @@ $avatarLetter = strtoupper(substr((string)$fullName, 0, 1));
                             <div style="display: flex; flex-direction: column; gap: 3.5px;">
                                 <?php foreach ($w as $day): 
                                     $c = $levelColors[$day['level']] ?? '#ebedf0';
-                                    $tooltipText = $day['count'] > 0 
-                                        ? "{$day['count']} practical tasks on {$day['display_date']}"
-                                        : "No activity on {$day['display_date']}";
+                                    $tooltipText = $day['count'] > 0
+                                        ? "{$day['count']} learning " . ($day['count'] === 1 ? 'activity' : 'activities') . " on {$day['display_date']}"
+                                        : "No learning activity on {$day['display_date']}";
                                 ?>
                                     <div class="calendar-cell"
                                          data-date="<?= htmlspecialchars($day['date']) ?>"
+                                         data-display-date="<?= htmlspecialchars($day['display_date']) ?>"
                                          data-count="<?= (int)$day['count'] ?>"
+                                         data-learning="<?= (int)($day['learning_count'] ?? $day['count']) ?>"
+                                         data-attendance="<?= (int)($day['attendance_count'] ?? 0) ?>"
+                                         data-marks="<?= (int)($day['marks_count'] ?? 0) ?>"
+                                         data-audit="<?= (int)($day['audit_count'] ?? 0) ?>"
                                          data-tooltip="<?= htmlspecialchars($tooltipText) ?>"
                                          style="width: 11px; height: 11px; border-radius: 2.5px; background: <?= $c ?>; cursor: pointer; transition: transform 0.1s ease, opacity 0.25s ease;">
                                     </div>
@@ -685,22 +716,43 @@ function closeEditProfileModal() {
 }
 
 function filterActivityCalendar() {
+    const typeSelect = document.getElementById('filter-activity-type');
     const monthSelect = document.getElementById('filter-month');
     const yearSelect = document.getElementById('filter-year');
     if (!monthSelect || !yearSelect) return;
 
+    const selType = typeSelect ? typeSelect.value : 'learning';
     const selMonth = monthSelect.value;
     const selYear = yearSelect.value;
 
+    const streamLabels = {
+        learning: 'learning activities',
+        attendance: 'attendance records',
+        marks: 'graded mark records',
+        audit: 'account audit events'
+    };
+    const streamColors = ['#ebedf0', '#a8dab5', '#52b788', '#2d6a4f', '#143724'];
+
     const cells = document.querySelectorAll('.calendar-cell');
-    let matchingContributions = 0;
+    let matchingCount = 0;
 
     cells.forEach(cell => {
         const dateStr = cell.getAttribute('data-date') || '';
-        const count = parseInt(cell.getAttribute('data-count') || '0', 10);
+        const dispDate = cell.getAttribute('data-display-date') || dateStr;
+        const count = parseInt(cell.getAttribute('data-' + selType) || cell.getAttribute('data-count') || '0', 10);
         const parts = dateStr.split('-');
         const y = parts[0];
         const m = parts[1];
+
+        let lvl = 0;
+        if (count >= 5) lvl = 4;
+        else if (count >= 3) lvl = 3;
+        else if (count >= 2) lvl = 2;
+        else if (count >= 1) lvl = 1;
+        cell.style.background = streamColors[lvl];
+        cell.setAttribute('data-tooltip', count > 0
+            ? `${count} ${streamLabels[selType] || 'events'} on ${dispDate}`
+            : `No ${streamLabels[selType] || 'activity'} on ${dispDate}`);
 
         const matchesYear = (selYear === 'all' || y === selYear);
         const matchesMonth = (selMonth === 'all' || m === selMonth);
@@ -708,7 +760,7 @@ function filterActivityCalendar() {
         if (matchesYear && matchesMonth) {
             cell.style.opacity = '1';
             cell.style.filter = 'none';
-            matchingContributions += count;
+            matchingCount += count;
         } else {
             cell.style.opacity = '0.15';
             cell.style.filter = 'grayscale(100%)';
@@ -722,15 +774,16 @@ function filterActivityCalendar() {
             '05': 'May', '06': 'June', '07': 'July', '08': 'August',
             '09': 'September', '10': 'October', '11': 'November', '12': 'December'
         };
+        const unitLabel = streamLabels[selType] || 'events';
 
         if (selMonth === 'all' && selYear === 'all') {
-            summaryText.textContent = matchingContributions + ' contributions & sandbox sessions across all recorded activity';
+            summaryText.textContent = matchingCount + ' ' + unitLabel + ' across all recorded periods';
         } else if (selMonth === 'all') {
-            summaryText.textContent = matchingContributions + ' contributions & sandbox sessions in ' + selYear;
+            summaryText.textContent = matchingCount + ' ' + unitLabel + ' in ' + selYear;
         } else if (selYear === 'all') {
-            summaryText.textContent = matchingContributions + ' contributions recorded in ' + (monthNames[selMonth] || selMonth);
+            summaryText.textContent = matchingCount + ' ' + unitLabel + ' recorded in ' + (monthNames[selMonth] || selMonth);
         } else {
-            summaryText.textContent = matchingContributions + ' contributions recorded in ' + (monthNames[selMonth] || selMonth) + ' ' + selYear;
+            summaryText.textContent = matchingCount + ' ' + unitLabel + ' recorded in ' + (monthNames[selMonth] || selMonth) + ' ' + selYear;
         }
     }
 }

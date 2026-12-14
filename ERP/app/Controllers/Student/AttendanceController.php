@@ -4,13 +4,12 @@ declare(strict_types=1);
 namespace App\Controllers\Student;
 
 use App\Core\Database;
-use App\Core\Paginator;
 use App\Core\Request;
 use App\Core\Response;
-use App\Core\Session;
 use App\Core\View;
 use App\Models\Attendance;
 use App\Models\Student;
+use App\Services\Logger;
 
 class AttendanceController
 {
@@ -20,29 +19,32 @@ class AttendanceController
         if (!$student) {
             return;
         }
+        $studentId = (int)$student['id'];
 
-        $filter = (string)$request->input('filter', 'all');
-        $allRecords = Attendance::getByStudent((int)$student['id']);
-        $stats = Attendance::getStudentStats((int)$student['id']);
-
-        if ($filter !== 'all') {
-            $records = array_values(array_filter($allRecords, static fn(array $r): bool => ($r['status'] ?? '') === $filter));
-        } else {
-            $records = $allRecords;
-        }
+        $rawFilter = strtolower(trim((string)$request->input('filter', 'all')));
+        $filter = in_array($rawFilter, ['all', 'present', 'absent', 'late', 'excused'], true) ? $rawFilter : 'all';
+        $page = max(1, (int)$request->input('page', 1));
 
         $calendarYear = (int)date('Y');
+        $dbError = null;
         try {
             $db = Database::getConnection();
             $ay = $db->query('SELECT label FROM academic_years WHERE is_current = 1 LIMIT 1')->fetchColumn();
             if ($ay && preg_match('/^(\d{4})/', (string)$ay, $m)) {
                 $calendarYear = (int)$m[1];
             }
-        } catch (\Throwable $e) {
-            // Keep current year
-        }
 
-        $pagination = Paginator::paginate($records, max(1, (int)$request->input('page', 1)), 20);
+            $pagination = Attendance::getPageByStudent($studentId, $filter, $page, 20);
+            $stats = Attendance::getStudentStats($studentId);
+            $heatmapRecords = Attendance::getYearlyHeatmap($studentId, $calendarYear);
+        } catch (\Throwable $e) {
+            Logger::error('attendance.load_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $response->setStatusCode(503);
+            $pagination = ['items' => [], 'total' => 0, 'per_page' => 20, 'page' => 1, 'total_pages' => 1, 'has_prev' => false, 'has_next' => false, 'from' => 0, 'to' => 0];
+            $stats = ['total' => 0, 'present' => 0, 'absent' => 0, 'late' => 0, 'excused' => 0, 'late_excused' => 0, 'percentage' => 0];
+            $heatmapRecords = [];
+            $dbError = 'Attendance records are temporarily unavailable because the student database could not be reached.';
+        }
 
         View::render('student.attendance', [
             'title'             => 'Attendance - Kalavanta Edutech',
@@ -53,10 +55,11 @@ class AttendanceController
             'student'           => $student,
             'records'           => $pagination['items'],
             'pagination'        => $pagination,
-            'allRecords'        => $allRecords,
+            'allRecords'        => $heatmapRecords,
             'stats'             => $stats,
             'filter'            => $filter,
             'calendarYear'      => $calendarYear,
+            'dbUnavailableMsg'  => $dbError,
         ], 'student');
     }
 }

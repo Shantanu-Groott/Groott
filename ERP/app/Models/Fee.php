@@ -133,6 +133,7 @@ class Fee
             $db = Database::getConnection();
             return (float)$db->query("SELECT SUM(amount) FROM fee_payments WHERE status = 'verified'")->fetchColumn() ?: 0.0;
         } catch (\Throwable $e) {
+            \App\Services\Logger::error('fee.total_revenue_query_failed', ['error' => $e->getMessage()]);
             return 0.0;
         }
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Core\Database;
+use App\Services\Logger;
 
 /**
  * 2-Database Online Exam Model:
@@ -14,6 +15,13 @@ use App\Core\Database;
  */
 class OnlineExam
 {
+    private static bool $contentAvailable = true;
+
+    public static function isContentAvailable(): bool
+    {
+        return self::$contentAvailable;
+    }
+
     /**
      * Fetch published online exams from `groott_o1_content` enriched with student enrollments
      * and attempts (plus historical snapshots if an attempted exam was archived/removed).
@@ -54,10 +62,11 @@ class OnlineExam
             $attemptsByExam[(int)$att['exam_id']][] = $att;
         }
 
-        // 3. Fetch published exams from Content DB (graceful empty array on Content DB outage)
+        // 3. Fetch published exams from Content DB (record availability state cleanly)
         $examsRaw = [];
         if ($cdb) {
             try {
+                self::$contentAvailable = true;
                 $curStmt = $cdb->query('SELECT id, code, title, instructor_name, instructor_title FROM curricula');
                 $curById = [];
                 foreach ($curStmt->fetchAll() as $cur) {
@@ -79,9 +88,12 @@ class OnlineExam
                 }
                 unset($er);
             } catch (\Throwable $e) {
-                error_log('OnlineExam::getForStudent content query error: ' . $e->getMessage());
+                Logger::error('online_exam.content_query_failed', ['method' => 'getForStudent', 'error' => $e->getMessage()]);
+                self::$contentAvailable = false;
                 $examsRaw = [];
             }
+        } else {
+            self::$contentAvailable = false;
         }
 
         // Filter to enrolled course codes when student has enrollments
@@ -182,8 +194,11 @@ class OnlineExam
                     $map[(int)$row['id']] = $row;
                 }
             } catch (\Throwable $e) {
-                error_log('OnlineExam::getMapByIds error: ' . $e->getMessage());
+                Logger::error('online_exam.content_query_failed', ['method' => 'getMapByIds', 'error' => $e->getMessage()]);
+                self::$contentAvailable = false;
             }
+        } else {
+            self::$contentAvailable = false;
         }
 
         // Fallback to snapshot data stored in Student DB if Content DB missed any ID
@@ -216,6 +231,7 @@ class OnlineExam
     {
         $cdb = Database::getContentConnection();
         if (!$cdb) {
+            self::$contentAvailable = false;
             return null;
         }
 
@@ -259,7 +275,8 @@ class OnlineExam
             $exam['rules'] = self::decodeRules($exam['rules_json'] ?? null, $exam);
             return $exam;
         } catch (\Throwable $e) {
-            error_log('OnlineExam::findById error: ' . $e->getMessage());
+            Logger::error('online_exam.content_query_failed', ['method' => 'findById', 'exam_id' => $examId, 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
             return null;
         }
     }

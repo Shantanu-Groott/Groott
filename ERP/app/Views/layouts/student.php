@@ -658,8 +658,15 @@
                 </div>
             <?php endif; ?>
 
-            <?php if ((isset($contentAvailable) && $contentAvailable === false) || !empty($contentError) || !\App\Models\ContentCatalog::isAvailable()): ?>
-                <div style="margin: 0 0 16px 0; padding: 11px 18px; border-radius: 14px; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-size: 0.84rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+            <?php if (!empty($dbUnavailableMsg)): ?>
+                <div role="alert" style="margin: 0 0 16px 0; padding: 12px 18px; border-radius: 14px; background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; font-size: 0.84rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <span><?= htmlspecialchars((string)$dbUnavailableMsg) ?></span>
+                    <span style="font-size: 0.78rem; color: #b91c1c; font-weight: 700;">Service Unavailable (503)</span>
+                </div>
+            <?php endif; ?>
+
+            <?php if ((isset($contentAvailable) && $contentAvailable === false) || !empty($contentError) || !\App\Models\ContentCatalog::isAvailable() || !\App\Models\OnlineExam::isContentAvailable()): ?>
+                <div role="status" style="margin: 0 0 16px 0; padding: 11px 18px; border-radius: 14px; background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; font-size: 0.84rem; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
                     <span>Content catalog is temporarily offline &mdash; displaying cached catalog data and your saved student records.</span>
                     <span style="font-size: 0.78rem; color: #c2410c;">Degraded Read Mode</span>
                 </div>

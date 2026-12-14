@@ -13,6 +13,7 @@ use App\Models\Student;
 use App\Models\User;
 use App\Core\Database;
 use App\Services\AuditService;
+use App\Services\Logger;
 use App\Services\PortalPolicyService;
 
 class ProfileController
@@ -55,9 +56,22 @@ class ProfileController
 
         $db = Database::getConnection();
 
-        // Academic & Activity stats derived from DB
-        $attStats = Attendance::getStudentStats($studentDbId);
-        $marks = Mark::getByStudent($studentDbId);
+        $dbWarnings = [];
+        try {
+            $attStats = Attendance::getStudentStats($studentDbId);
+        } catch (\Throwable $e) {
+            Logger::error('profile.attendance_fetch_failed', ['student_id' => $studentDbId, 'error' => $e->getMessage()]);
+            $attStats = ['total' => 0, 'present' => 0, 'absent' => 0, 'late' => 0, 'excused' => 0, 'late_excused' => 0, 'percentage' => 0];
+            $dbWarnings[] = 'attendance';
+        }
+
+        try {
+            $marks = Mark::getSummaryByStudent($studentDbId);
+        } catch (\Throwable $e) {
+            Logger::error('profile.marks_fetch_failed', ['student_id' => $studentDbId, 'error' => $e->getMessage()]);
+            $marks = [];
+            $dbWarnings[] = 'marks';
+        }
 
         $totalObt = 0.0;
         $totalMax = 0.0;
@@ -84,11 +98,18 @@ class ProfileController
             $stmtTime->execute(['sid' => $studentDbId]);
             $totalStudySeconds = (int)$stmtTime->fetchColumn();
         } catch (\Throwable $e) {
-            // Tables might not exist during isolated runs
+            Logger::error('profile.learning_metrics_failed', ['student_id' => $studentDbId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'learning metrics';
         }
 
-        // Real contribution history from DB (attendance, exams/marks, lesson progress, audit logs)
-        $activityData = $this->generateContributionHistory($db, $studentDbId, (int)($student['user_id'] ?? $userId));
+        // Separated student activity streams (learning vs attendance vs marks vs audit logs)
+        $activityData = $this->generateContributionHistory($db, $studentDbId, (int)($student['user_id'] ?? $userId), $dbWarnings);
+        $dbUnavailableMsg = !empty($dbWarnings)
+            ? 'Some profile metrics (' . implode(', ', array_unique($dbWarnings)) . ') could not be loaded from the student database.'
+            : null;
+        if ($dbUnavailableMsg !== null) {
+            $response->setStatusCode(503);
+        }
 
         $stats = [
             'cgpa'                => $cgpa,
@@ -198,6 +219,7 @@ class ProfileController
             'stats' => $stats,
             'badges' => $badges,
             'activityData' => $activityData,
+            'dbUnavailableMsg' => $dbUnavailableMsg,
             'error' => Session::getFlash('error'),
         ], 'student');
     }
@@ -287,47 +309,99 @@ class ProfileController
     }
 
     /**
-     * Build 52-week contribution activity calendar strictly from real database records.
+     * Build 52-week student activity calendar with strictly separated activity streams:
+     *  - learning: lesson study/completion, assignment submissions, online exam attempts
+     *  - attendance: present/late class attendance entries
+     *  - marks: evaluated exam scores
+     *  - audit: account/security/system audit events
      */
-    private function generateContributionHistory(Database|\PDO $db, int $studentId, int $userId): array
+    private function generateContributionHistory(Database|\PDO $db, int $studentId, int $userId, array &$dbWarnings = []): array
     {
-        $countsByDate = [];
+        $learningByDate = [];
+        $attendanceByDate = [];
+        $marksByDate = [];
+        $auditByDate = [];
 
-        // 1. Attendance dates
+        // 1A. Learning Activity: lesson progress updates / study sessions
+        try {
+            $stLes = $db->prepare("SELECT DATE(COALESCE(last_studied_at, updated_at)) AS d, COUNT(*) AS cnt FROM student_lesson_progress WHERE student_id = :sid GROUP BY d");
+            $stLes->execute(['sid' => $studentId]);
+            foreach ($stLes->fetchAll() as $r) {
+                $d = (string)$r['d'];
+                if ($d !== '') {
+                    $learningByDate[$d] = ($learningByDate[$d] ?? 0) + (int)$r['cnt'];
+                }
+            }
+        } catch (\Throwable $e) {
+            Logger::error('profile.learning_activity_query_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'learning activity';
+        }
+
+        // 1B. Learning Activity: assignment submissions
+        try {
+            $stSub = $db->prepare("SELECT DATE(COALESCE(submitted_at, created_at)) AS d, COUNT(*) AS cnt FROM assessment_submissions WHERE student_id = :sid GROUP BY d");
+            $stSub->execute(['sid' => $studentId]);
+            foreach ($stSub->fetchAll() as $r) {
+                $d = (string)$r['d'];
+                if ($d !== '') {
+                    $learningByDate[$d] = ($learningByDate[$d] ?? 0) + (int)$r['cnt'];
+                }
+            }
+        } catch (\Throwable $e) {
+            Logger::error('profile.submission_activity_query_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'assignment activity';
+        }
+
+        // 1C. Learning Activity: online exam attempts
+        try {
+            $stOe = $db->prepare("SELECT DATE(COALESCE(submitted_at, started_at)) AS d, COUNT(*) AS cnt FROM online_exam_attempts WHERE student_id = :sid GROUP BY d");
+            $stOe->execute(['sid' => $studentId]);
+            foreach ($stOe->fetchAll() as $r) {
+                $d = (string)$r['d'];
+                if ($d !== '') {
+                    $learningByDate[$d] = ($learningByDate[$d] ?? 0) + (int)$r['cnt'];
+                }
+            }
+        } catch (\Throwable $e) {
+            Logger::error('profile.online_exam_activity_query_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'online exam activity';
+        }
+
+        // 2. Class Attendance Records (separate from learning activity)
         try {
             $stAtt = $db->prepare("SELECT date, COUNT(*) as cnt FROM attendance WHERE student_id = :sid AND status IN ('present','late') GROUP BY date");
             $stAtt->execute(['sid' => $studentId]);
             foreach ($stAtt->fetchAll() as $r) {
-                $countsByDate[$r['date']] = ($countsByDate[$r['date']] ?? 0) + (int)$r['cnt'];
+                $attendanceByDate[(string)$r['date']] = ($attendanceByDate[(string)$r['date']] ?? 0) + (int)$r['cnt'];
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            Logger::error('profile.attendance_activity_query_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'attendance log';
+        }
 
-        // 2. Lesson progress updates
-        try {
-            $stLes = $db->prepare("SELECT DATE(updated_at) as d, COUNT(*) as cnt FROM student_lesson_progress WHERE student_id = :sid GROUP BY DATE(updated_at)");
-            $stLes->execute(['sid' => $studentId]);
-            foreach ($stLes->fetchAll() as $r) {
-                $countsByDate[$r['d']] = ($countsByDate[$r['d']] ?? 0) + (int)$r['cnt'];
-            }
-        } catch (\Throwable $e) {}
-
-        // 3. Exam submissions
+        // 3. Evaluated Exam Marks (separate from learning activity)
         try {
             $stEx = $db->prepare("SELECT e.exam_date as d, COUNT(*) as cnt FROM marks m JOIN exams e ON m.exam_id = e.id WHERE m.student_id = :sid AND e.exam_date IS NOT NULL GROUP BY e.exam_date");
             $stEx->execute(['sid' => $studentId]);
             foreach ($stEx->fetchAll() as $r) {
-                $countsByDate[$r['d']] = ($countsByDate[$r['d']] ?? 0) + (int)$r['cnt'];
+                $marksByDate[(string)$r['d']] = ($marksByDate[(string)$r['d']] ?? 0) + (int)$r['cnt'];
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            Logger::error('profile.marks_activity_query_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'exam grades log';
+        }
 
-        // 4. Audit activity dates
+        // 4. Account / Audit Events (separate from academic & learning activity)
         try {
             $stAud = $db->prepare("SELECT DATE(created_at) as d, COUNT(*) as cnt FROM audit_logs WHERE user_id = :uid GROUP BY DATE(created_at)");
             $stAud->execute(['uid' => $userId]);
             foreach ($stAud->fetchAll() as $r) {
-                $countsByDate[$r['d']] = ($countsByDate[$r['d']] ?? 0) + (int)$r['cnt'];
+                $auditByDate[(string)$r['d']] = ($auditByDate[(string)$r['d']] ?? 0) + (int)$r['cnt'];
             }
-        } catch (\Throwable $e) {}
+        } catch (\Throwable $e) {
+            Logger::error('profile.audit_activity_query_failed', ['user_id' => $userId, 'error' => $e->getMessage()]);
+            $dbWarnings[] = 'audit log';
+        }
 
         $weeks = [];
         $today = new \DateTime('today');
@@ -337,9 +411,22 @@ class ProfileController
         }
         $currentDate = clone $startDate;
 
-        $totalContributions = 0;
+        $streamTotals = [
+            'learning'   => 0,
+            'attendance' => 0,
+            'marks'      => 0,
+            'audit'      => 0,
+        ];
         $monthLabels = [];
         $lastMonth = '';
+
+        $calcLevel = static function (int $cnt): int {
+            if ($cnt >= 5) return 4;
+            if ($cnt >= 3) return 3;
+            if ($cnt >= 2) return 2;
+            if ($cnt >= 1) return 1;
+            return 0;
+        };
 
         for ($w = 0; $w < 52; $w++) {
             $weekDays = [];
@@ -353,21 +440,25 @@ class ProfileController
             for ($d = 0; $d < 7; $d++) {
                 $dateStr = $currentDate->format('Y-m-d');
                 $displayDate = $currentDate->format('M j, Y');
-                $count = (int)($countsByDate[$dateStr] ?? 0);
+                $learnCnt = (int)($learningByDate[$dateStr] ?? 0);
+                $attCnt   = (int)($attendanceByDate[$dateStr] ?? 0);
+                $markCnt  = (int)($marksByDate[$dateStr] ?? 0);
+                $audCnt   = (int)($auditByDate[$dateStr] ?? 0);
 
-                if ($count >= 5) $level = 4;
-                elseif ($count >= 3) $level = 3;
-                elseif ($count >= 2) $level = 2;
-                elseif ($count >= 1) $level = 1;
-                else $level = 0;
-
-                $totalContributions += $count;
+                $streamTotals['learning']   += $learnCnt;
+                $streamTotals['attendance'] += $attCnt;
+                $streamTotals['marks']      += $markCnt;
+                $streamTotals['audit']      += $audCnt;
 
                 $weekDays[] = [
-                    'date' => $dateStr,
-                    'display_date' => $displayDate,
-                    'count' => $count,
-                    'level' => $level,
+                    'date'             => $dateStr,
+                    'display_date'     => $displayDate,
+                    'count'            => $learnCnt,
+                    'level'            => $calcLevel($learnCnt),
+                    'learning_count'   => $learnCnt,
+                    'attendance_count' => $attCnt,
+                    'marks_count'      => $markCnt,
+                    'audit_count'      => $audCnt,
                 ];
 
                 $currentDate->modify('+1 day');
@@ -376,11 +467,13 @@ class ProfileController
             $weeks[] = $weekDays;
         }
 
-        // Collect all years dynamically from DB records + calendar span + current year
+        // Collect all years dynamically from separated DB records + calendar span + current year
         $yearSet = [(string)date('Y') => true];
-        foreach (array_keys($countsByDate) as $dKey) {
-            if (preg_match('/^(\d{4})-/', (string)$dKey, $ym)) {
-                $yearSet[$ym[1]] = true;
+        foreach ([$learningByDate, $attendanceByDate, $marksByDate, $auditByDate] as $srcMap) {
+            foreach (array_keys($srcMap) as $dKey) {
+                if (preg_match('/^(\d{4})-/', (string)$dKey, $ym)) {
+                    $yearSet[$ym[1]] = true;
+                }
             }
         }
         foreach ($weeks as $wk) {
@@ -394,7 +487,8 @@ class ProfileController
         return [
             'weeks'        => $weeks,
             'months'       => $monthLabels,
-            'total'        => $totalContributions,
+            'total'        => $streamTotals['learning'],
+            'streams'      => $streamTotals,
             'years'        => $years,
             'default_year' => (string)date('Y'),
         ];

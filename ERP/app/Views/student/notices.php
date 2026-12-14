@@ -7,7 +7,8 @@
  *  - Clean linear rows with date box, category pill, bold title, excerpt, and "View Notice" button
  *  - Lightweight reading modal
  */
-$totalNotices = count($notices);
+$totalNotices = (int)($pagination['total'] ?? count($notices));
+$activeNoticeFilter = (string)($filter ?? 'all');
 ?>
 
 <div class="notice-board-container" style="display: flex; flex-direction: column; gap: 20px;">
@@ -32,12 +33,20 @@ $totalNotices = count($notices);
 
             <!-- Right: Filter Pills -->
             <div class="notice-filter-pills" style="display: flex; gap: 5px; flex-wrap: wrap;">
-                <button type="button" class="notice-filter-btn active" data-filter="all" onclick="filterNotices('all', this)">All</button>
-                <button type="button" class="notice-filter-btn" data-filter="exam" onclick="filterNotices('exam', this)">Examinations</button>
-                <button type="button" class="notice-filter-btn" data-filter="academic" onclick="filterNotices('academic', this)">Academic</button>
-                <button type="button" class="notice-filter-btn" data-filter="event" onclick="filterNotices('event', this)">Events</button>
-                <button type="button" class="notice-filter-btn" data-filter="system" onclick="filterNotices('system', this)">System</button>
-                <button type="button" class="notice-filter-btn" data-filter="urgent" onclick="filterNotices('urgent', this)">Urgent</button>
+                <?php
+                    $noticeFilters = [
+                        'all'      => 'All',
+                        'exam'     => 'Examinations',
+                        'academic' => 'Academic',
+                        'event'    => 'Events',
+                        'system'   => 'System',
+                        'urgent'   => 'Urgent',
+                    ];
+                    foreach ($noticeFilters as $nfKey => $nfLabel):
+                        $isNFActive = ($activeNoticeFilter === $nfKey);
+                ?>
+                    <button type="button" class="notice-filter-btn <?= $isNFActive ? 'active' : '' ?>" data-filter="<?= $nfKey ?>" onclick="filterNotices('<?= $nfKey ?>', this)"><?= $nfLabel ?></button>
+                <?php endforeach; ?>
             </div>
 
         </div>
@@ -276,37 +285,12 @@ $totalNotices = count($notices);
 <!-- JAVASCRIPT INTERACTIONS                              -->
 <!-- ==================================================== -->
 <script>
-// Filter Notices by Category or Urgent
+// Filter Notices by Category or Urgent via SQL-backed server query parameters
 function filterNotices(filter, btn) {
-    document.querySelectorAll('.notice-filter-btn').forEach(b => b.classList.remove('active'));
-    if (btn) btn.classList.add('active');
-
-    const rows = document.querySelectorAll('.notice-item-row');
-    let count = 0;
-
-    rows.forEach(row => {
-        const cat = row.getAttribute('data-category');
-        const isUrgent = (row.getAttribute('data-urgent') === 'yes');
-
-        let show = false;
-        if (filter === 'all') {
-            show = true;
-        } else if (filter === 'urgent') {
-            show = isUrgent;
-        } else {
-            show = (cat === filter);
-        }
-
-        if (show) {
-            row.style.display = 'flex';
-            count++;
-        } else {
-            row.style.display = 'none';
-        }
-    });
-
-    const display = document.getElementById('noticeCountDisplay');
-    if (display) display.textContent = count;
+    const url = new URL(window.location.href);
+    url.searchParams.set('filter', filter || 'all');
+    url.searchParams.set('page', '1');
+    window.location.href = url.toString();
 }
 
 // Modal logic

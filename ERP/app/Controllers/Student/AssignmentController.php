@@ -61,6 +61,7 @@ class AssignmentController
         }
 
         $submissionMap = [];
+        $dbError = null;
         try {
             $subStmt = $db->prepare('SELECT * FROM assessment_submissions WHERE student_id = :sid');
             $subStmt->execute(['sid' => $studentId]);
@@ -69,6 +70,8 @@ class AssignmentController
             }
         } catch (\Throwable $e) {
             Logger::error('assignment.submissions_fetch_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $response->setStatusCode(503);
+            $dbError = 'Your saved assignment submissions could not be loaded from the student database.';
         }
 
         $cmsCurricula = ContentCatalog::getCurriculaByCode();
@@ -257,6 +260,7 @@ class AssignmentController
             'gradedCount'       => $gradedCount,
             'avgGradedPct'      => $avgGradedPct,
             'contentAvailable'  => $contentAvailable,
+            'dbUnavailableMsg'  => $dbError,
         ], 'student');
     }
 

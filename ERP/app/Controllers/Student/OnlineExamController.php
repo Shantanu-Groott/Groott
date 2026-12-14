@@ -24,7 +24,15 @@ class OnlineExamController
             return;
         }
 
-        $exams = OnlineExam::getForStudent((int)$student['id']);
+        $dbError = null;
+        try {
+            $exams = OnlineExam::getForStudent((int)$student['id']);
+        } catch (\Throwable $e) {
+            Logger::error('online_exam.list_failed', ['student_id' => (int)$student['id'], 'error' => $e->getMessage()]);
+            $response->setStatusCode(503);
+            $exams = [];
+            $dbError = 'Online exam records are temporarily unavailable because the database could not be reached.';
+        }
 
         $availableCount = 0;
         $upcomingCount = 0;
@@ -65,7 +73,8 @@ class OnlineExamController
             'upcomingCount'     => $upcomingCount,
             'completedCount'    => $completedCount,
             'avgScorePct'       => $avgScorePct,
-            'contentAvailable'  => Database::getContentConnection() !== null,
+            'contentAvailable'  => OnlineExam::isContentAvailable() && Database::getContentConnection() !== null,
+            'dbUnavailableMsg'  => $dbError,
         ], 'student');
     }
 

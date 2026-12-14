@@ -207,8 +207,76 @@ class ContentCatalog
             return self::cachePut('portal_notices', $mapped);
         } catch (\Throwable $e) {
             Logger::error('content_db.query_failed', ['method' => 'getPortalNotices', 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
             return [];
         }
+    }
+
+    /**
+     * SQL COUNT(*) for CMS `portal_notices` matching an optional category/urgency filter.
+     */
+    public static function countPortalNotices(string $filter = 'all'): int
+    {
+        $cdb = Database::getContentConnection();
+        if (!$cdb) {
+            self::markUnavailable('countPortalNotices');
+            return 0;
+        }
+        try {
+            $where = self::noticeFilterSql($filter);
+            return (int)$cdb->query("SELECT COUNT(*) FROM portal_notices WHERE deleted_at IS NULL {$where}")->fetchColumn();
+        } catch (\Throwable $e) {
+            Logger::error('content_db.query_failed', ['method' => 'countPortalNotices', 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
+            return 0;
+        }
+    }
+
+    /**
+     * Fetch bounded top-N sorted notices from Content DB for SQL-level cross-DB merge pagination.
+     */
+    public static function getPortalNoticesSlice(int $limit, string $filter = 'all'): array
+    {
+        $cdb = Database::getContentConnection();
+        if (!$cdb) {
+            self::markUnavailable('getPortalNoticesSlice');
+            return [];
+        }
+        try {
+            $where = self::noticeFilterSql($filter);
+            $stmt = $cdb->prepare("SELECT * FROM portal_notices WHERE deleted_at IS NULL {$where} ORDER BY created_at DESC, id DESC LIMIT :lim");
+            $stmt->bindValue(':lim', max(1, min(500, $limit)), PDO::PARAM_INT);
+            $stmt->execute();
+            return array_map(static function (array $r): array {
+                return [
+                    'id'                 => 'cms-' . $r['id'],
+                    'external_uid'       => $r['external_uid'] ?? null,
+                    'title'              => $r['title'],
+                    'body'               => $r['content'] ?? '',
+                    'category_override'  => $r['category'] ?? null,
+                    'is_urgent_override' => !empty($r['is_urgent']),
+                    'author_name'        => $r['published_by'] ?: 'Administration',
+                    'created_at'         => $r['created_at'],
+                    'source'             => 'content_db',
+                ];
+            }, $stmt->fetchAll());
+        } catch (\Throwable $e) {
+            Logger::error('content_db.query_failed', ['method' => 'getPortalNoticesSlice', 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
+            return [];
+        }
+    }
+
+    private static function noticeFilterSql(string $filter): string
+    {
+        return match (strtolower(trim($filter))) {
+            'exam'     => "AND LOWER(TRIM(category)) IN ('exam', 'examinations', 'examination', 'assessment')",
+            'event'    => "AND LOWER(TRIM(category)) IN ('event', 'events', 'placement', 'career', 'hackathon')",
+            'system'   => "AND LOWER(TRIM(category)) IN ('system', 'maintenance', 'infrastructure')",
+            'urgent'   => "AND is_urgent = 1",
+            'academic' => "AND LOWER(TRIM(category)) NOT IN ('exam', 'examinations', 'examination', 'assessment', 'event', 'events', 'placement', 'career', 'hackathon', 'system', 'maintenance', 'infrastructure')",
+            default    => '',
+        };
     }
 
     public static function getCareerOpenings(string $search = ''): array
@@ -245,6 +313,7 @@ class ContentCatalog
             return $rows;
         } catch (\Throwable $e) {
             Logger::error('content_db.query_failed', ['method' => 'getCareerOpenings', 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
             return [];
         }
     }
@@ -300,6 +369,7 @@ class ContentCatalog
             return $rows;
         } catch (\Throwable $e) {
             Logger::error('content_db.query_failed', ['method' => 'getCompanyProjects', 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
             return [];
         }
     }
@@ -346,6 +416,7 @@ class ContentCatalog
             return self::$settingsCache = self::cachePut('portal_settings', $out);
         } catch (\Throwable $e) {
             Logger::error('content_db.query_failed', ['method' => 'getSettings', 'error' => $e->getMessage()]);
+            self::$contentAvailable = false;
             return self::$settingsCache = [];
         }
     }

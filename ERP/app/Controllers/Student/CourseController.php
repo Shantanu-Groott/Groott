@@ -142,7 +142,7 @@ class CourseController
                 ->prepare('UPDATE student_enrollments SET last_accessed_at = UTC_TIMESTAMP() WHERE student_id = :sid AND subject_id = :subid')
                 ->execute(['sid' => $studentId, 'subid' => $subjectId]);
         } catch (\Throwable $e) {
-            // Non-blocking telemetry update
+            Logger::error('course.touch_last_accessed_failed', ['student_id' => $studentId, 'subject_id' => $subjectId, 'error' => $e->getMessage()]);
         }
     }
 
@@ -495,19 +495,40 @@ class CourseController
             $status = 'in_progress';
         }
 
-        // Fetch Content DB catalog BEFORE opening Student DB transaction
+        if ($courseCode === '' || $lessonCode === '') {
+            $response->json(['success' => false, 'message' => 'Course and lesson identifiers are required.'], 422);
+            return;
+        }
+
+        // Validate course + lesson ownership against Content DB catalog BEFORE opening Student DB transaction
         $cmsCurricula = ContentCatalog::getCurriculaByCode();
-        $trackMods = isset($cmsCurricula[$courseCode]) ? $this->buildCmsModules($cmsCurricula[$courseCode]) : [];
+        if (!ContentCatalog::isAvailable() && empty($cmsCurricula)) {
+            Logger::error('course.lesson_status_catalog_unavailable', ['student_id' => $studentId, 'course_code' => $courseCode, 'lesson_code' => $lessonCode]);
+            $response->json(['success' => false, 'unavailable' => true, 'message' => 'Course catalog is temporarily unavailable to validate this lesson.'], 503);
+            return;
+        }
+        if (!isset($cmsCurricula[$courseCode])) {
+            Logger::warning('course.lesson_status_unknown_course', ['student_id' => $studentId, 'course_code' => $courseCode, 'lesson_code' => $lessonCode]);
+            $response->json(['success' => false, 'message' => 'Course curriculum not found.'], 404);
+            return;
+        }
+
+        $trackMods = $this->buildCmsModules($cmsCurricula[$courseCode]);
         $lessonContentUid = null;
-        if (isset($cmsCurricula[$courseCode]['modules'])) {
-            foreach ($cmsCurricula[$courseCode]['modules'] as $cm) {
-                foreach (($cm['lessons'] ?? []) as $cl) {
-                    if ((string)$cl['id'] === $lessonCode) {
-                        $lessonContentUid = $cl['external_uid'] ?? null;
-                        break 2;
-                    }
+        $lessonBelongsToCourse = false;
+        foreach (($cmsCurricula[$courseCode]['modules'] ?? []) as $cm) {
+            foreach (($cm['lessons'] ?? []) as $cl) {
+                if ((string)$cl['id'] === $lessonCode) {
+                    $lessonContentUid = $cl['external_uid'] ?? null;
+                    $lessonBelongsToCourse = true;
+                    break 2;
                 }
             }
+        }
+        if (!$lessonBelongsToCourse) {
+            Logger::warning('course.invalid_lesson_course_mismatch', ['student_id' => $studentId, 'course_code' => $courseCode, 'lesson_code' => $lessonCode]);
+            $response->json(['success' => false, 'message' => 'The submitted lesson does not belong to the selected course.'], 422);
+            return;
         }
 
         $db = Database::getConnection();
@@ -580,7 +601,8 @@ class CourseController
             if ($db->inTransaction()) {
                 $db->rollBack();
             }
-            $response->json(['success' => false, 'message' => 'Failed to persist lesson progress.'], 500);
+            Logger::error('course.lesson_status_save_failed', ['student_id' => $studentId, 'course_code' => $courseCode, 'lesson_code' => $lessonCode, 'error' => $e->getMessage()]);
+            $response->json(['success' => false, 'unavailable' => true, 'message' => 'Failed to persist lesson progress cleanly.'], 503);
             return;
         }
 
@@ -689,7 +711,8 @@ class CourseController
             if ($db->inTransaction()) {
                 $db->rollBack();
             }
-            $response->json(['success' => false, 'message' => 'Unable to record study time.'], 500);
+            Logger::error('course.track_time_failed', ['student_id' => $studentId, 'course_code' => $courseCode, 'lesson_code' => $lessonCode, 'error' => $e->getMessage()]);
+            $response->json(['success' => false, 'unavailable' => true, 'message' => 'Unable to record study time right now.'], 503);
             return;
         }
 

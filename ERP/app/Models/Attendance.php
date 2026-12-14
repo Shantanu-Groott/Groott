@@ -43,6 +43,73 @@ class Attendance
         return $stmt->fetchAll();
     }
 
+    /**
+     * SQL-paginated attendance records (`COUNT(*)` + `LIMIT`/`OFFSET`) with optional SQL status filter.
+     */
+    public static function getPageByStudent(int $studentId, string $statusFilter = 'all', int $page = 1, int $perPage = 20): array
+    {
+        $db = Database::getConnection();
+        $allowedFilters = ['present', 'absent', 'late', 'excused'];
+        $whereSql = 'WHERE a.student_id = :student_id';
+        $params = ['student_id' => $studentId];
+        if (in_array($statusFilter, $allowedFilters, true)) {
+            $whereSql .= ' AND a.status = :status';
+            $params['status'] = $statusFilter;
+        }
+
+        $cntStmt = $db->prepare("SELECT COUNT(*) FROM attendance a {$whereSql}");
+        $cntStmt->execute($params);
+        $total = (int)$cntStmt->fetchColumn();
+
+        $perPage = max(1, min(100, $perPage));
+        $clampedPage = \App\Core\Paginator::clampPage($page, $total, $perPage);
+        $offset = ($clampedPage - 1) * $perPage;
+
+        $sql = "
+            SELECT a.*, c.name as class_name, c.division, s.name as subject_name, s.code as subject_code,
+                   s.instructor_name as faculty_name, s.instructor_title as faculty_designation
+            FROM attendance a
+            JOIN students st ON a.student_id = st.id
+            JOIN classes c ON st.class_id = c.id
+            JOIN subjects s ON a.subject_id = s.id
+            {$whereSql}
+            ORDER BY a.date DESC, a.id DESC
+            LIMIT :lim OFFSET :off
+        ";
+        $stmt = $db->prepare($sql);
+        foreach ($params as $k => $v) {
+            $stmt->bindValue(':' . $k, $v);
+        }
+        $stmt->bindValue(':lim', $perPage, PDO::PARAM_INT);
+        $stmt->bindValue(':off', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return \App\Core\Paginator::fromSlice($stmt->fetchAll(), $total, $clampedPage, $perPage);
+    }
+
+    /**
+     * Lightweight yearly summary rows for the 365/366-day GitHub-style attendance heatmap.
+     */
+    public static function getYearlyHeatmap(int $studentId, int $year): array
+    {
+        $db = Database::getConnection();
+        $stmt = $db->prepare("
+            SELECT a.date, a.status, s.code AS subject_code, s.name AS subject_name
+            FROM attendance a
+            JOIN subjects s ON a.subject_id = s.id
+            WHERE a.student_id = :sid
+              AND a.date >= :start_date
+              AND a.date <= :end_date
+            ORDER BY a.date ASC
+        ");
+        $stmt->execute([
+            'sid'        => $studentId,
+            'start_date' => sprintf('%04d-01-01', $year),
+            'end_date'   => sprintf('%04d-12-31', $year),
+        ]);
+        return $stmt->fetchAll();
+    }
+
     public static function getStudentStats(int $studentId): array
     {
         $db = Database::getConnection();

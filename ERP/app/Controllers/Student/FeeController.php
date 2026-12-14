@@ -11,6 +11,7 @@ use App\Core\View;
 use App\Models\Fee;
 use App\Models\Student;
 use App\Services\AuditService;
+use App\Services\Logger;
 
 class FeeController
 {
@@ -23,8 +24,17 @@ class FeeController
         $studentId = (int)$student['id'];
         $userId = (int)($student['user_id'] ?? Session::get('user_id'));
 
-        $rawFees = Fee::getByStudent($studentId);
-        $payments = Fee::getPaymentsByStudent($studentId);
+        $dbError = null;
+        try {
+            $rawFees = Fee::getByStudent($studentId);
+            $payments = Fee::getPaymentsByStudent($studentId);
+        } catch (\Throwable $e) {
+            Logger::error('fees.load_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $response->setStatusCode(503);
+            $rawFees = [];
+            $payments = [];
+            $dbError = 'Fee invoices and payment history are temporarily unavailable because the database could not be reached.';
+        }
 
         $totalBilled = 0.0;
         $totalPaid = 0.0;
@@ -84,6 +94,7 @@ class FeeController
             'pendingCount'             => $pendingCount,
             'paidCount'                => $paidCount,
             'nextDueDate'              => $nextDueDate ? date('M d, Y', strtotime($nextDueDate)) : 'All Clear',
+            'dbUnavailableMsg'         => $dbError,
         ], 'student');
     }
 

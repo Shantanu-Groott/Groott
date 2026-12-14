@@ -388,7 +388,7 @@ while ($curDate <= $yearEnd || $curDate->format('Y') == $calendarYear) {
                     <path stroke-linecap="round" stroke-linejoin="round" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
                 </svg>
                 <h3 style="font-size: 0.98rem; font-weight: 700; color: #183324; margin: 0;">
-                    Session Timeline Log (<span id="timeline-count"><?= count($records) ?></span> Records)
+                    Session Timeline Log (<span id="timeline-count"><?= (int)($pagination['total'] ?? count($records)) ?></span> Records)
                 </h3>
             </div>
 
@@ -961,33 +961,12 @@ function switchPeriod(period, btn) {
     }
 }
 
-// Client-side Instant Filter for Timeline Log
+// Server-backed SQL status filter (navigates to SQL page 1 for consistent pagination totals)
 function filterTimeline(status, btn) {
-    document.querySelectorAll('.timeline-filter-btn').forEach(b => b.classList.remove('active'));
-    if (btn) btn.classList.add('active');
-
-    const rows = document.querySelectorAll('.session-log-row');
-    let visibleCount = 0;
-
-    rows.forEach(row => {
-        const rowStatus = row.getAttribute('data-status');
-        if (status === 'all' || rowStatus === status) {
-            row.style.display = 'flex';
-            visibleCount++;
-        } else {
-            row.style.display = 'none';
-        }
-    });
-
-    const countElem = document.getElementById('timeline-count');
-    if (countElem) {
-        countElem.textContent = visibleCount;
-    }
-
-    const noFilterMsg = document.getElementById('no-filtered-msg');
-    if (noFilterMsg) {
-        noFilterMsg.style.display = (visibleCount === 0 && rows.length > 0) ? 'block' : 'none';
-    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('filter', status || 'all');
+    url.searchParams.set('page', '1');
+    window.location.href = url.toString();
 }
 
 // Open Session Details Modal

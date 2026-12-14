@@ -33,6 +33,7 @@ class CareerController
         $db = Database::getConnection();
         $appliedMap = [];
         $allAppliedRows = [];
+        $dbError = null;
         try {
             $appStmt = $db->prepare('SELECT * FROM job_applications WHERE student_id = :sid');
             $appStmt->execute(['sid' => $studentId]);
@@ -42,6 +43,8 @@ class CareerController
             }
         } catch (\Throwable $e) {
             Logger::error('career.openings_apps_fetch_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $response->setStatusCode(503);
+            $dbError = 'Saved application statuses could not be loaded from the student database.';
         }
 
         $seenIds = [];
@@ -121,6 +124,7 @@ class CareerController
             'pagination'        => $pagination,
             'search'            => $search,
             'contentAvailable'  => $contentAvailable,
+            'dbUnavailableMsg'  => $dbError,
         ], 'student');
     }
 
@@ -221,6 +225,7 @@ class CareerController
         $db = Database::getConnection();
         $joinedMap = [];
         $allJoinedRows = [];
+        $dbError = null;
         try {
             $pStmt = $db->prepare('SELECT * FROM project_applications WHERE student_id = :sid');
             $pStmt->execute(['sid' => $studentId]);
@@ -230,6 +235,8 @@ class CareerController
             }
         } catch (\Throwable $e) {
             Logger::error('career.projects_apps_fetch_failed', ['student_id' => $studentId, 'error' => $e->getMessage()]);
+            $response->setStatusCode(503);
+            $dbError = 'Saved project application statuses could not be loaded from the student database.';
         }
 
         $seenIds = [];
@@ -305,6 +312,7 @@ class CareerController
             'pagination'        => $pagination,
             'search'            => $search,
             'contentAvailable'  => $contentAvailable,
+            'dbUnavailableMsg'  => $dbError,
         ], 'student');
     }
 
