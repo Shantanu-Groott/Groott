@@ -314,6 +314,17 @@ UPDATE `announcements` SET `category` = 'Event' WHERE `id` = 1 AND `category` = 
 UPDATE `announcements` SET `category` = 'System' WHERE `id` = 2 AND `category` = 'Academic' AND `title` LIKE '%Maintenance%';
 UPDATE `announcements` SET `category` = 'Academic', `is_urgent` = 1 WHERE `id` = 3 AND `title` LIKE '%Guidelines%';
 
+-- 10d. Deduplicate existing attendance records and enforce unique constraint on (student_id, subject_id, date)
+DELETE a1 FROM `attendance` a1
+JOIN `attendance` a2
+  ON a1.`student_id` = a2.`student_id`
+ AND a1.`subject_id` = a2.`subject_id`
+ AND a1.`date` = a2.`date`
+ AND a1.`id` < a2.`id`;
+
+SET @sql = IF((SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='attendance' AND INDEX_NAME='uniq_attendance_student_subj_date')=0, 'ALTER TABLE `attendance` ADD UNIQUE INDEX `uniq_attendance_student_subj_date` (`student_id`, `subject_id`, `date`)', 'DO 0');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 -- 11. Record applied migrations in schema_migrations
 INSERT IGNORE INTO `schema_migrations` (`migration`, `batch`, `checksum`) VALUES
   ('2026_12_11_000001_baseline_student_schema.php', 1, '5646ec418572619228470c0f119c368301a0a4ffe93a922f2bcda28eae82d20c'),
@@ -321,6 +332,7 @@ INSERT IGNORE INTO `schema_migrations` (`migration`, `batch`, `checksum`) VALUES
   ('2026_12_11_000003_cross_db_uids_snapshots_and_indexes.php', 1, '3e51e11ea35a03e0d5c9d565ec2efbc855c353755c415f1f293f685414067ff9'),
   ('2026_12_11_000004_backfill_cross_db_uids_and_snapshots.php', 1, '30ca308f4c57e445723a5cef55bf91a20ac2fa8562894267e1fe7a81d1918243'),
   ('2026_12_14_000001_add_fee_subject_link_and_enrollment_approval.php', 1, '8b383be065f15541f0b39d738ec190318030e9399ac47da55a4f08d4c9861998'),
-  ('2026_12_14_000002_add_study_time_and_notice_category.php', 1, '200fb3fcdb30d7dbf39a24f9586b8a25ede63d26d6b6d4f0e38c80fedbbd3c8b');
+  ('2026_12_14_000002_add_study_time_and_notice_category.php', 1, '200fb3fcdb30d7dbf39a24f9586b8a25ede63d26d6b6d4f0e38c80fedbbd3c8b'),
+  ('2026_12_14_000003_add_unique_attendance_key.php', 1, '69f62e9df6d6669e60b264da66eb66a066512d00139309bbc4fa893753d6d230');
 
 SET FOREIGN_KEY_CHECKS = 1;

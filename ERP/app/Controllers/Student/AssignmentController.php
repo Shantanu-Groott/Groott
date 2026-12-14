@@ -372,21 +372,30 @@ class AssignmentController
                 $storedPath     = $savedFileMeta['storage_path'];
             }
 
+            $cleanupStaged = static function () use (&$savedFileMeta): void {
+                if (is_array($savedFileMeta) && !empty($savedFileMeta['staged_abs_path']) && is_file((string)$savedFileMeta['staged_abs_path'])) {
+                    @unlink((string)$savedFileMeta['staged_abs_path']);
+                }
+            };
+
             $finalLink = ($mode === 'file') ? null : ($githubUrl ?: null);
             $finalFile = ($mode === 'link') ? null : ($storedFileName !== '' ? $storedFileName : null);
 
             if ($mode === 'link' && $finalLink === null) {
                 $db->rollBack();
+                $cleanupStaged();
                 $response->json(['success' => false, 'message' => 'Please enter a valid http:// or https:// submission link.'], 422);
                 return;
             }
             if ($mode === 'file' && $finalFile === null) {
                 $db->rollBack();
+                $cleanupStaged();
                 $response->json(['success' => false, 'message' => 'Please upload your assignment file.'], 422);
                 return;
             }
             if ($mode === 'both' && $finalLink === null && $finalFile === null && $comments === '') {
                 $db->rollBack();
+                $cleanupStaged();
                 $response->json(['success' => false, 'message' => 'Please provide a submission link, upload a file, or enter answer remarks.'], 422);
                 return;
             }
@@ -466,9 +475,22 @@ class AssignmentController
             if ($db->inTransaction()) {
                 $db->rollBack();
             }
+            if (is_array($savedFileMeta) && !empty($savedFileMeta['staged_abs_path']) && is_file((string)$savedFileMeta['staged_abs_path'])) {
+                @unlink((string)$savedFileMeta['staged_abs_path']);
+            }
             Logger::error('assignment.submit_failed', ['student_id' => $studentId, 'assignment_id' => $assignmentId, 'error' => $e->getMessage()]);
             $response->json(['success' => false, 'message' => 'Failed to persist submission safely. Please retry.'], 500);
             return;
+        }
+
+        // Only after DB commit succeeds: promote staged file into place & clean up superseded files
+        if (is_array($savedFileMeta) && !empty($savedFileMeta['staged_abs_path']) && !empty($savedFileMeta['dest_abs_path'])) {
+            $this->finalizeStagedUpload(
+                (string)$savedFileMeta['upload_dir'],
+                (string)$savedFileMeta['staged_abs_path'],
+                (string)$savedFileMeta['dest_abs_path'],
+                (string)$savedFileMeta['file_name']
+            );
         }
 
         AuditService::log($userId, 'assignment.submitted', 'assessment_submission', $subId, ['assignment_id' => $assignmentId]);
@@ -536,15 +558,31 @@ class AssignmentController
             return ['ok' => false, 'error' => 'Unsupported file type. Allowed: ' . implode(', ', self::ALLOWED_EXTENSIONS) . '.'];
         }
 
-        // Inspect actual MIME type via fileinfo (defends against renamed PHP/executables)
+        // Inspect actual MIME/magic bytes via fileinfo (or signature fallback when ext-fileinfo is disabled)
         $detectedMime = 'application/octet-stream';
-        if (function_exists('finfo_open') && is_file((string)$file['tmp_name'])) {
+        $tmpPath = (string)($file['tmp_name'] ?? '');
+        $inspectedMime = false;
+        if (function_exists('finfo_open') && is_file($tmpPath)) {
             $finfo = @finfo_open(FILEINFO_MIME_TYPE);
             if ($finfo !== false) {
-                $m = @finfo_file($finfo, (string)$file['tmp_name']);
+                $m = @finfo_file($finfo, $tmpPath);
                 @finfo_close($finfo);
                 if (is_string($m) && $m !== '') {
                     $detectedMime = strtolower(trim($m));
+                    $inspectedMime = true;
+                }
+            }
+        }
+        if (!$inspectedMime && is_file($tmpPath)) {
+            $head = @file_get_contents($tmpPath, false, null, 0, 16) ?: '';
+            if (str_starts_with($head, '%PDF-')) {
+                $detectedMime = 'application/pdf';
+            } elseif (preg_match('/<\?(php|=)/i', $head)) {
+                $detectedMime = 'text/x-php';
+            } elseif (in_array($ext, ['png', 'jpg', 'jpeg', 'webp'], true) && function_exists('getimagesize')) {
+                $imgInfo = @getimagesize($tmpPath);
+                if (is_array($imgInfo) && !empty($imgInfo['mime'])) {
+                    $detectedMime = strtolower((string)$imgInfo['mime']);
                 }
             }
         }
@@ -575,25 +613,60 @@ class AssignmentController
             return ['ok' => false, 'error' => 'Unable to initialize assignment upload directory.'];
         }
 
-        // Remove previous uploaded file(s) for this student + assignment before saving new one
-        foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $oldFile) {
-            if (is_file($oldFile)) {
-                @unlink($oldFile);
-            }
-        }
+        // Stage upload to a temporary name without touching any existing submission files
+        // until after the database transaction commits cleanly.
+        $stagedName = '.tmp_' . bin2hex(random_bytes(8)) . '_' . $finalName;
+        $stagedDest = $dir . DIRECTORY_SEPARATOR . $stagedName;
+        $finalDest  = $dir . DIRECTORY_SEPARATOR . $finalName;
 
-        $dest = $dir . DIRECTORY_SEPARATOR . $finalName;
-        if (!move_uploaded_file((string)$file['tmp_name'], $dest)) {
+        if (!$this->storeUploadedTempFile((string)$file['tmp_name'], $stagedDest)) {
+            if (is_file($stagedDest)) {
+                @unlink($stagedDest);
+            }
             return ['ok' => false, 'error' => 'Failed to save uploaded file cleanly.'];
         }
 
         return [
-            'ok'           => true,
-            'file_name'    => $finalName,
-            'file_mime'    => mb_substr($detectedMime, 0, 120),
-            'file_size'    => $size,
-            'storage_path' => 'assignments/' . $studentId . '/' . preg_replace('/[^A-Za-z0-9_-]/', '_', $assignmentId) . '/' . $finalName,
+            'ok'              => true,
+            'file_name'       => $finalName,
+            'file_mime'       => mb_substr($detectedMime, 0, 120),
+            'file_size'       => $size,
+            'storage_path'    => 'assignments/' . $studentId . '/' . preg_replace('/[^A-Za-z0-9_-]/', '_', $assignmentId) . '/' . $finalName,
+            'upload_dir'      => $dir,
+            'staged_abs_path' => $stagedDest,
+            'dest_abs_path'   => $finalDest,
         ];
+    }
+
+    /**
+     * Move PHP uploaded temp file to staged destination (protected hook for testability).
+     */
+    protected function storeUploadedTempFile(string $tmpName, string $stagedDest): bool
+    {
+        return move_uploaded_file($tmpName, $stagedDest);
+    }
+
+    /**
+     * Promote staged file into final destination only after DB commit, then remove stale prior uploads.
+     */
+    private function finalizeStagedUpload(string $dir, string $stagedDest, string $finalDest, string $finalName): void
+    {
+        if (!is_file($stagedDest)) {
+            return;
+        }
+        if (!@rename($stagedDest, $finalDest)) {
+            Logger::error('assignment.upload_promote_failed', ['staged' => $stagedDest, 'dest' => $finalDest]);
+            return;
+        }
+        foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $oldFile) {
+            if (!is_file($oldFile)) {
+                continue;
+            }
+            $base = basename($oldFile);
+            if ($base !== $finalName && !str_starts_with($base, '.tmp_')) {
+                @unlink($oldFile);
+            }
+        }
     }
 
     private function uploadDirFor(int $studentId, string $assignmentId): string

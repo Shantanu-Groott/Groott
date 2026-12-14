@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS `attendance` (
   `remarks` VARCHAR(150) NULL,
   FOREIGN KEY (`student_id`) REFERENCES `students`(`id`) ON DELETE CASCADE,
   FOREIGN KEY (`subject_id`) REFERENCES `subjects`(`id`) ON DELETE CASCADE,
+  UNIQUE KEY `uniq_attendance_student_subj_date` (`student_id`, `subject_id`, `date`),
   INDEX `idx_attendance_student_subj_date` (`student_id`, `subject_id`, `date`),
   INDEX `idx_attendance_student_date` (`student_id`, `date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
