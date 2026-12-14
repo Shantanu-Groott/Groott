@@ -337,12 +337,59 @@
             background: #ffffff;
             border: 1px solid var(--border-sage);
             border-radius: 14px;
-            padding: 8px 16px;
+            padding: 8px 14px;
             display: flex;
             align-items: center;
-            gap: 10px;
-            width: 260px;
+            gap: 9px;
+            width: 300px;
+            max-width: 100%;
+            position: relative;
             box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .search-pill-box:focus-within {
+            border-color: var(--primary-green);
+            box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.12);
+        }
+        .global-search-dropdown {
+            display: none;
+            position: absolute;
+            top: calc(100% + 8px);
+            right: 0;
+            width: min(460px, 92vw);
+            max-height: 440px;
+            overflow-y: auto;
+            background: #ffffff;
+            border: 1px solid #d5e2d7;
+            border-radius: 16px;
+            box-shadow: 0 18px 40px rgba(18, 42, 28, 0.16);
+            z-index: 1200;
+            padding: 8px;
+        }
+        .global-search-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 9px 12px;
+            border-radius: 11px;
+            text-decoration: none;
+            color: var(--text-dark);
+            transition: background 0.12s ease;
+        }
+        .global-search-item:hover,
+        .global-search-item.is-active {
+            background: #eef6f0;
+        }
+        .global-search-badge {
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 999px;
+            background: #e6f3ea;
+            color: #1c4b32;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .search-pill-box input {
@@ -420,6 +467,11 @@
             }
             .canvas-content {
                 padding: 16px 20px 24px 20px;
+            }
+            .global-search-dropdown {
+                left: 0;
+                right: auto;
+                width: min(420px, calc(100vw - 40px));
             }
         }
     </style>
@@ -627,11 +679,23 @@
                 </div>
 
                 <div class="search-pill-container">
-                    <div class="search-pill-box">
-                        <svg width="16" height="16" fill="none" stroke="#718576" viewBox="0 0 24 24">
+                    <div class="search-pill-box" id="globalSearchBox">
+                        <svg width="16" height="16" fill="none" stroke="#718576" viewBox="0 0 24 24" style="flex-shrink: 0;">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                         </svg>
-                        <input type="text" placeholder="<?= !empty($searchPlaceholder) ? htmlspecialchars($searchPlaceholder) : 'Search courses, labs, modules...' ?>">
+                        <input type="text"
+                               id="globalPortalSearch"
+                               autocomplete="off"
+                               aria-label="Search portal features, courses, exams, and records"
+                               aria-expanded="false"
+                               aria-controls="globalSearchResults"
+                               placeholder="<?= !empty($searchPlaceholder) ? htmlspecialchars($searchPlaceholder) : 'Search features, courses, exams...' ?>">
+                        <button type="button"
+                                id="globalSearchClear"
+                                aria-label="Clear search"
+                                style="display: none; background: transparent; border: none; color: #718576; cursor: pointer; font-size: 1rem; line-height: 1; padding: 0 2px;">&times;</button>
+                        <kbd style="font-size: 0.65rem; font-weight: 700; color: #7a8d80; background: #f2f5f3; border: 1px solid #dbe5db; border-radius: 5px; padding: 1px 5px; flex-shrink: 0; font-family: inherit;">/</kbd>
+                        <div id="globalSearchResults" class="global-search-dropdown" role="listbox"></div>
                     </div>
                     
                     <a href="/student/notices" class="icon-notification-btn" title="Notices">

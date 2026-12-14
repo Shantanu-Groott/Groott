@@ -13,6 +13,7 @@ use App\Controllers\Student\NoticeController as StudentNotice;
 use App\Controllers\Student\OnlineExamController as StudentOnlineExam;
 use App\Controllers\Student\ProfileController as StudentProfile;
 use App\Controllers\Student\ResultController as StudentResult;
+use App\Controllers\Student\SearchController as StudentSearch;
 use App\Middleware\AuthMiddleware;
 use App\Middleware\CsrfMiddleware;
 use App\Middleware\StudentMiddleware;
@@ -93,3 +94,4 @@ $router->get('/student/live-class', [StudentLiveClass::class, 'index'], $student
 
 $router->get('/student/profile', [StudentProfile::class, 'index'], $studentGetMiddleware);
 $router->post('/student/profile/update', [StudentProfile::class, 'update'], $studentPostMiddleware);
+$router->get('/student/search', [StudentSearch::class, 'query'], $studentGetMiddleware);
